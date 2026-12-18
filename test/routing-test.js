@@ -1,0 +1,262 @@
+import assert from "node:assert";
+import {it} from "vitest";
+import {moveSegment, orthogonalRouter, segmentIntersectsBox, tidyPath} from "d3-force";
+
+function assertOrthogonal(path) {
+  for (let i = 0; i + 1 < path.length; ++i) {
+    const [a, b] = [path[i], path[i + 1]];
+    assert(Math.abs(a[0] - b[0]) < 1e-3 || Math.abs(a[1] - b[1]) < 1e-3, `segment ${i} of ${JSON.stringify(path)} is slanted`);
+  }
+}
+
+function assertClear(path, boxes) {
+  for (let i = 0; i + 1 < path.length; ++i) {
+    for (const box of boxes) {
+      const inner = {x: box.x + 1, y: box.y + 1, width: box.width - 2, height: box.height - 2};
+      assert(!segmentIntersectsBox(path[i], path[i + 1], inner), `segment ${i} of ${JSON.stringify(path)} cuts ${JSON.stringify(box)}`);
+    }
+  }
+}
+
+function connection(from, to, direction = "south") {
+  return {from, to, direction, path: []};
+}
+
+it("orthogonalRouter.evaluate goes straight between ports in line", () => {
+  const router = orthogonalRouter();
+  assert.deepStrictEqual(router.evaluate([0, 0], [0, 100], "south"), [[0, 0], [0, 100]]);
+});
+
+it("orthogonalRouter.evaluate makes one elbow between ports out of line", () => {
+  const path = orthogonalRouter().evaluate([0, 0], [60, 100], "south");
+  assertOrthogonal(path);
+  assert.deepStrictEqual(path[0], [0, 0]);
+  assert.deepStrictEqual(path[path.length - 1], [60, 100]);
+  assert.strictEqual(path.length, 4);
+});
+
+it("orthogonalRouter.route centers an elbow in its channel", () => {
+  const c = connection([0, 0], [60, 100]);
+  orthogonalRouter().route([c]);
+  assert.deepStrictEqual(c.path, [[0, 0], [0, 50], [60, 50], [60, 100]]);
+});
+
+it("orthogonalRouter.evaluate goes around an obstacle in the way", () => {
+  const boxes = [{x: -40, y: 40, width: 80, height: 20}];
+  const router = orthogonalRouter().obstacles(boxes);
+  const path = router.evaluate([0, 0], [0, 100], "south");
+  assertOrthogonal(path);
+  assertClear(path, boxes);
+  assert.deepStrictEqual(path[0], [0, 0]);
+  assert.deepStrictEqual(path[path.length - 1], [0, 100]);
+  assert(path.length > 2);
+});
+
+it("orthogonalRouter.evaluate routes back up around a target above its source", () => {
+  const boxes = [{x: -20, y: -20, width: 40, height: 20}, {x: 60, y: -120, width: 40, height: 20}];
+  const path = orthogonalRouter().obstacles(boxes).evaluate([0, 0], [80, -120], "south");
+  assertOrthogonal(path);
+  assertClear(path, boxes);
+  assert(path[1][1] > 0, "leaves downward");
+  assert(path[path.length - 2][1] < -120, "enters from above");
+});
+
+it("orthogonalRouter.route skips connections whose layout did not change", () => {
+  const router = orthogonalRouter().obstacles([{x: -40, y: 40, width: 80, height: 20}]);
+  const connections = [connection([0, 0], [0, 100])];
+  assert.strictEqual(router.route(connections), true);
+  const searches = router.searchCount();
+  assert.strictEqual(router.route(connections), false);
+  assert.strictEqual(router.searchCount(), searches);
+});
+
+it("orthogonalRouter.route separates overlapping runs into lanes", () => {
+  const router = orthogonalRouter().borderSpacing(10);
+  const a = connection([0, 0], [100, 100]), b = connection([10, 0], [110, 100]);
+  router.route([a, b]);
+  for (const c of [a, b]) assertOrthogonal(c.path);
+  const ya = a.path[1][1], yb = b.path[1][1];
+  assert(Math.abs(ya - yb) >= router.laneSpacing() - 1e-6, `lanes at ${ya} and ${yb}`);
+});
+
+it("orthogonalRouter.route lets connections from one port share a trunk", () => {
+  const router = orthogonalRouter();
+  const a = connection([0, 0], [-60, 100]), b = connection([0, 0], [60, 100]);
+  router.route([a, b]);
+  assert.strictEqual(a.path[1][1], b.path[1][1]);
+});
+
+it("orthogonalRouter.route keeps a route's turns while the ports move a little (route memory)", () => {
+  const boxes = [{x: -40, y: 40, width: 80, height: 20}];
+  const router = orthogonalRouter().obstacles(boxes);
+  const c = connection([0, 0], [0, 100]);
+  router.route([c]);
+  const turns = c.path.length, searches = router.searchCount();
+  c.from = [2, 0];
+  router.route([c]);
+  assert.strictEqual(router.searchCount(), searches);
+  assert.strictEqual(c.path.length, turns);
+  assert.deepStrictEqual(c.path[0], [2, 0]);
+  assertOrthogonal(c.path);
+  assertClear(c.path, boxes);
+});
+
+it("orthogonalRouter.route drops a detour once the plain elbow is clear", () => {
+  const router = orthogonalRouter().obstacles([{x: -40, y: 40, width: 80, height: 20}]);
+  const c = connection([0, 0], [0, 100]);
+  router.route([c]);
+  assert(c.path.length > 2);
+  router.obstacles([{x: 300, y: 40, width: 80, height: 20}]);
+  router.route([c]);
+  assert.deepStrictEqual(c.path, [[0, 0], [0, 100]]);
+});
+
+it("orthogonalRouter.route keeps a user route", () => {
+  const router = orthogonalRouter();
+  const c = connection([0, 0], [60, 100]);
+  router.route([c]);
+  const path = c.path.map(p => p.slice());
+  moveSegment(path, 1, 20, router.borderSpacing());
+  router.setUserRoute(c, path);
+  router.route([c]);
+  assert.deepStrictEqual(c.path, path);
+  assert(router.hasUserRoute(c));
+  router.clearUserRoute(c);
+  assert(!router.hasUserRoute(c));
+  router.route([c]);
+  assert.deepStrictEqual(c.path, path, "kept by route memory until something changes");
+});
+
+it("orthogonalRouter.optimizePeriod holds the layout until the period is up", () => {
+  let now = 0;
+  const router = orthogonalRouter().clock(() => now).optimizePeriod(1);
+  const c = connection([0, 0], [60, 100]);
+  router.route([c]);
+  c.to = [60, 140];
+  router.route([c]);
+  assert.strictEqual(router.isOptimizePending(), true);
+  assert.strictEqual(c.path[1][1], 50, "held at its last place");
+  now = 0.5;
+  assert.strictEqual(router.route([c]), false, "nothing changed and not due yet");
+  now = 2;
+  assert.strictEqual(router.route([c]), true, "the held optimization is due");
+  assert.strictEqual(router.isOptimizePending(), false);
+});
+
+it("orthogonalRouter.stableLanes keeps a run where it was; off, it re-centers", () => {
+  for (const stable of [true, false]) {
+    const router = orthogonalRouter().stableLanes(stable);
+    const c = connection([0, 0], [60, 100]);
+    router.route([c]);
+    c.to = [60, 140];
+    router.route([c]);
+    assert.strictEqual(c.path[1][1], stable ? 50 : 70);
+  }
+});
+
+it("orthogonalRouter.stepLanes glides runs to their places", () => {
+  const router = orthogonalRouter().laneMotion(true).stableLanes(false);
+  const c = connection([0, 0], [60, 100]);
+  router.route([c]);
+  c.to = [60, 140];
+  router.route([c]);
+  const y0 = c.path[1][1];
+  assert.strictEqual(y0, 50, "shown where it was");
+  router.stepLanes(0.05, [c]);
+  assert(c.path[1][1] > 50 && c.path[1][1] < 70, `moving: ${c.path[1][1]}`);
+  for (let i = 0; i < 200 && router.stepLanes(0.02, [c]); ++i);
+  assert(Math.abs(c.path[1][1] - 70) < 0.05, `settled at ${c.path[1][1]}`);
+  assertOrthogonal(c.path);
+});
+
+it("orthogonalRouter.debugSprings reports node springs near runs", () => {
+  const router = orthogonalRouter().debugSprings(true).laneMotion(true);
+  router.obstacles([{x: 20, y: 52, width: 20, height: 40}]);
+  const c = connection([0, 0], [60, 100]);
+  router.route([c]);
+  assert(Array.isArray(router.springList()));
+});
+
+it("moveSegment keeps the stubs on their ports", () => {
+  const path = [[0, 0], [0, 50], [60, 50], [60, 100]];
+  const inserted = moveSegment(path, 0, 10, 10);
+  assert.strictEqual(inserted, 2);
+  assert.deepStrictEqual(path[0], [0, 0]);
+  assert.deepStrictEqual(path[1], [0, 10]);
+  assertOrthogonal(path);
+});
+
+it("tidyPath drops repeated and collinear points", () => {
+  assert.deepStrictEqual(tidyPath([[0, 0], [0, 0], [0, 10], [0, 20], [10, 20]]), [[0, 0], [0, 20], [10, 20]]);
+});
+
+it("segmentIntersectsBox", () => {
+  const box = {x: 0, y: 0, width: 10, height: 10};
+  assert(segmentIntersectsBox([-5, 5], [15, 5], box));
+  assert(segmentIntersectsBox([5, 5], [6, 6], box));
+  assert(!segmentIntersectsBox([-5, -1], [15, -1], box));
+  assert(segmentIntersectsBox([-5, 0], [15, 0], box), "touching an edge counts");
+});
+
+it("orthogonalRouter.laneDamping below 1 lets a run swing past its place before it settles", () => {
+  const travel = damping => {
+    const router = orthogonalRouter().laneMotion(true).stableLanes(false).laneDamping(damping);
+    const c = connection([0, 0], [60, 100]);
+    router.route([c]);
+    c.to = [60, 140];
+    router.route([c]);
+    let most = 0;
+    for (let i = 0; i < 400 && router.stepLanes(0.02, [c]); ++i) most = Math.max(most, c.path[1][1]);
+    return {most, end: c.path[1][1]};
+  };
+  const critical = travel(1), springy = travel(0.3);
+  assert(critical.most <= 70 + 1e-6, `critically damped overshot to ${critical.most}`);
+  assert(springy.most > 71, `underdamped peaked at ${springy.most}`);
+  assert(Math.abs(springy.end - 70) < 0.1, `underdamped settled at ${springy.end}`);
+});
+
+it("orthogonalRouter spring settings default as before and can be set", () => {
+  const router = orthogonalRouter().borderSpacing(12);
+  assert.strictEqual(router.nodeSpringLength(), 12);
+  assert.strictEqual(router.nodeSpringLength(20).nodeSpringLength(), 20);
+  assert.strictEqual(router.nodeSpringLength(0).nodeSpringLength(), 12);
+  assert.strictEqual(router.laneAcceleration(), 300);
+  assert.strictEqual(router.laneAcceleration(50).laneAcceleration(), 50);
+  assert.strictEqual(router.laneDamping(), 1);
+});
+
+it("orthogonalRouter.laneAcceleration caps how fast a run gets going", () => {
+  const after = accel => {
+    const router = orthogonalRouter().laneMotion(true).stableLanes(false).laneAcceleration(accel);
+    const c = connection([0, 0], [60, 100]);
+    router.route([c]);
+    c.to = [60, 140];
+    router.route([c]);
+    router.stepLanes(0.02, [c]);
+    return c.path[1][1] - 50;
+  };
+  assert(after(10) < after(300), `${after(10)} vs ${after(300)}`);
+});
+
+it("orthogonalRouter.bounds keeps routes inside the region", () => {
+  // The obstacle leaves room on its right only: the left side is against the region's wall.
+  const boxes = [{x: -40, y: 40, width: 80, height: 20}];
+  const router = orthogonalRouter().obstacles(boxes).bounds([[-45, -20], [200, 120]]);
+  const c = connection([0, 0], [0, 100]);
+  router.route([c]);
+  assertOrthogonal(c.path);
+  assertClear(c.path, boxes);
+  for (const [x, y] of c.path) assert(x >= -45 && x <= 200 && y >= -20 && y <= 120, `${x},${y} is outside: ${JSON.stringify(c.path)}`);
+  assert(c.path.some(([x]) => x > 40), "goes round the right");
+  assert.deepStrictEqual(router.obstacles(), boxes, "obstacles() gives the nodes' boxes alone");
+  assert.deepStrictEqual(router.bounds(), [[-45, -20], [200, 120]]);
+});
+
+it("orthogonalRouter.bounds keeps separated lanes inside the region", () => {
+  const router = orthogonalRouter().bounds([[-20, -10], [140, 110]]);
+  const connections = [0, 10, 20, 30, 40].map(x => connection([x, 0], [x + 100, 100]));
+  router.route(connections);
+  for (const c of connections) {
+    for (const [x, y] of c.path) assert(x >= -20 && x <= 140 && y >= -10 && y <= 110, `${x},${y} is outside`);
+  }
+});
