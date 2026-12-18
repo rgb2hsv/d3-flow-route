@@ -1113,24 +1113,24 @@ Router.prototype = {
   // run of the same axis, a node's edge, or nothing.
   nearest: function(axis, i, at, side) {
     var along = axis, across = 1 - axis, items = this.laneItems[axis], item = items[i], obstacles = this.obstacleList;
-    var best = {kind: "none", edge: 0, o0: 0, o1: 0, run: -1}, bestGap = INF;
-    function consider(kind, edge, b0, b1, run) {
+    var best = {kind: "none", edge: 0, o0: 0, o1: 0, run: -1, obstacle: -1}, bestGap = INF;
+    function consider(kind, edge, b0, b1, run, obstacle) {
       var o0 = Math.max(item.a0, b0), o1 = Math.min(item.a1, b1);
       if (o1 - o0 < 1) return; // not alongside (touching an end, where the stubs meet, is not)
       var gap = side < 0 ? at - edge : edge - at;
       if (gap < 0 || (kind === "run" && gap <= 0) || gap >= bestGap) return;
       bestGap = gap;
-      best = {kind: kind, edge: edge, o0: o0, o1: o1, run: run};
+      best = {kind: kind, edge: edge, o0: o0, o1: o1, run: run, obstacle: obstacle === undefined ? -1 : obstacle};
     }
-    function node(box) {
+    function node(box, k) {
       var lo = boxPos(box, across), hi = lo + boxDim(box, across);
       if (at > lo && at < hi) return; // across it: the hard limits deal with that
       var b0 = boxPos(box, along);
-      consider("node", side < 0 ? hi : lo, b0, b0 + boxDim(box, along), -1);
+      consider("node", side < 0 ? hi : lo, b0, b0 + boxDim(box, along), -1, k);
     }
     var j;
     if (this.neighborsBuiltFor[axis] === obstacles.length && item.nearRuns) {
-      for (j = 0; j < item.nearNodes.length; ++j) node(obstacles[item.nearNodes[j]]);
+      for (j = 0; j < item.nearNodes.length; ++j) node(obstacles[item.nearNodes[j]], item.nearNodes[j]);
       for (j = 0; j < item.nearRuns.length; ++j) {
         var r = items[item.nearRuns[j]];
         consider("run", r.shown, r.a0, r.a1, item.nearRuns[j]);
@@ -1162,33 +1162,66 @@ Router.prototype = {
         var mid = 0.5 * (n.o0 + n.o1), from = [0, 0], to = [0, 0];
         from[along] = mid; from[across] = at;
         to[along] = mid; to[across] = n.edge;
-        out.push({kind: "node", from: from, to: to, stretch: gap - rest});
+        out.push({kind: "node", from: from, to: to, stretch: gap - rest, obstacle: n.obstacle, o0: n.o0, o1: n.o1});
       }
     }
     return push;
   },
 
-  // Rebuilds the debug springs from the lanes as shown now (debugSprings()).
+  // Rebuilds the debug springs from the lanes as shown now (debugSprings()). Each is drawn across between
+  // two things it actually joins: from a wire's run to the run of another wire, or to the edge of the
+  // node it pushes off (spring.obstacle: its index in obstacles()), where the two lie alongside each
+  // other. One with nowhere like that (runs of a shared trunk that are not alongside the other) is left
+  // out.
   collectDebugSprings: function() {
     this.springs = [];
     if (!this._debugSprings) return;
-    var spacing = this.laneSpacing();
+    var spacing = this.laneSpacing(), springs = this.springs;
     for (var axis = 0; axis < 2; ++axis) {
       var along = axis, across = 1 - axis, items = this.laneItems[axis], linked = new Set();
-      var liveExtent = function(lane) {
-        var lo = INF, hi = -INF;
+      // Where the lane's runs are drawn: [lo, hi] along, and their place across.
+      var segments = function(lane) {
+        var list = [];
         lane.runs.forEach(function(r) {
           var p = r[0].path, index = r[1];
           if (index < 0 || index + 1 >= p.length) return;
-          lo = Math.min(lo, p[index][along], p[index + 1][along]);
-          hi = Math.max(hi, p[index][along], p[index + 1][along]);
+          var a = p[index], b = p[index + 1];
+          if (Math.abs(a[across] - b[across]) > EPSILON) return;
+          list.push({lo: Math.min(a[along], b[along]), hi: Math.max(a[along], b[along]), at: a[across]});
         });
-        return [lo, hi];
+        return list;
+      };
+      // The longest stretch where a segment of `list` lies alongside [lo, hi] (or a segment of `other`).
+      var alongside = function(list, lo, hi, other) {
+        var best = null, bestLength = 0;
+        list.forEach(function(sa) {
+          (other || [{lo: lo, hi: hi, at: NaN}]).forEach(function(sb) {
+            var o0 = Math.max(sa.lo, sb.lo), o1 = Math.min(sa.hi, sb.hi);
+            if (o1 - o0 > bestLength) {
+              bestLength = o1 - o0;
+              best = {mid: 0.5 * (o0 + o1), from: sa.at, to: sb.at};
+            }
+          });
+        });
+        return best;
+      };
+      var spring = function(kind, mid, a, b, extra) {
+        var from = [0, 0], to = [0, 0];
+        from[along] = mid; from[across] = a;
+        to[along] = mid; to[across] = b;
+        var out = {kind: kind, from: from, to: to};
+        for (var key in extra) out[key] = extra[key];
+        springs.push(out);
       };
       for (var i = 0; i < items.length; ++i) {
         var item = items[i];
         if (item.fixed || item.runs.length === 0) continue;
-        this.nodePush(axis, i, item.shown, this.springs);
+        var mine = segments(item), pushes = [];
+        this.nodePush(axis, i, item.shown, pushes);
+        pushes.forEach(function(s) {
+          var box = this.obstacleList[s.obstacle], b0 = boxPos(box, along), hit = alongside(mine, b0, b0 + boxDim(box, along));
+          if (hit) spring("node", hit.mid, hit.from, s.to[across], {stretch: s.stretch, obstacle: s.obstacle});
+        }, this);
         // A lane link to the run nearest it on each side, if that is near enough to matter.
         for (var side = -1; side <= 1; side += 2) {
           var n = this.nearest(axis, i, item.shown, side);
@@ -1196,13 +1229,8 @@ Router.prototype = {
           var pairKey = Math.min(i, n.run) + "," + Math.max(i, n.run);
           if (linked.has(pairKey)) continue;
           linked.add(pairKey);
-          var e0 = liveExtent(item), e1 = liveExtent(items[n.run]);
-          var o0 = Math.max(e0[0], e1[0]), o1 = Math.min(e0[1], e1[1]);
-          var mid = o1 >= o0 ? 0.5 * (o0 + o1) : 0.5 * (n.o0 + n.o1);
-          var from = [0, 0], to = [0, 0];
-          from[along] = mid; from[across] = item.shown;
-          to[along] = mid; to[across] = n.edge;
-          this.springs.push({kind: "lane", from: from, to: to, stretch: Math.abs(n.edge - item.shown) - spacing});
+          var hit = alongside(mine, 0, 0, segments(items[n.run]));
+          if (hit) spring("lane", hit.mid, hit.from, hit.to, {stretch: Math.abs(hit.to - hit.from) - spacing});
         }
       }
     }

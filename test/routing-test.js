@@ -297,3 +297,26 @@ it("orthogonalRouter.stableLanes does not hold a U-shaped run further out than t
   router.route([c]);
   assert.strictEqual(c.path[3][1], -40, JSON.stringify(c.path));
 });
+
+it("orthogonalRouter.debugSprings join runs to runs or nodes, never empty space", () => {
+  const boxes = [{x: -60, y: 40, width: 50, height: 20}, {x: 30, y: 40, width: 60, height: 20}, {x: 120, y: 90, width: 40, height: 30}];
+  const router = orthogonalRouter().debugSprings(true).obstacles(boxes);
+  // A trunk from one port to three, and wires crossing near them.
+  const connections = [
+    connection([0, 0], [-80, 160]), connection([0, 0], [100, 160]), connection([0, 0], [200, 160]),
+    connection([10, 0], [-40, 140]), connection([-20, 0], [140, 180]), connection([60, 0], [20, 170])
+  ];
+  router.route(connections);
+  const on = ([x, y], a, b) => (Math.abs(a[0] - b[0]) < 1e-6 ? Math.abs(x - a[0]) < 1e-6 : Math.abs(y - a[1]) < 1e-6) &&
+      x >= Math.min(a[0], b[0]) - 1e-6 && x <= Math.max(a[0], b[0]) + 1e-6 && y >= Math.min(a[1], b[1]) - 1e-6 && y <= Math.max(a[1], b[1]) + 1e-6;
+  const onWire = p => connections.some(c => c.path.some((q, i) => i > 0 && on(p, c.path[i - 1], q)));
+  const onEdge = ([x, y], b) => x >= b.x - 1e-6 && x <= b.x + b.width + 1e-6 && y >= b.y - 1e-6 && y <= b.y + b.height + 1e-6 &&
+      [x - b.x, b.x + b.width - x, y - b.y, b.y + b.height - y].some(d => Math.abs(d) < 1e-6);
+  const springs = router.springList();
+  assert(springs.some(s => s.kind === "lane") && springs.some(s => s.kind === "node"), JSON.stringify(springs));
+  for (const s of springs) {
+    assert(onWire(s.from), `${s.kind} spring starts off a wire: ${JSON.stringify(s)}`);
+    if (s.kind === "lane") assert(onWire(s.to), `lane spring ends off a wire: ${JSON.stringify(s)}`);
+    else assert(onEdge(s.to, router.obstacles()[s.obstacle]), `node spring ends off its node: ${JSON.stringify(s)}`);
+  }
+});

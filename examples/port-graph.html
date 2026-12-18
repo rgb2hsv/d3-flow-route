@@ -26,8 +26,10 @@
   .wire.focus .halo { stroke: var(--bg); }
   .port.focus { stroke: var(--focus); stroke-width: 1.5; }
   .port-hit { fill: transparent; cursor: pointer; }
-  .spring { stroke-width: 1; }
-  .spring.node { stroke: #e0565b; } .spring.lane { stroke: #4caf50; }
+  /* A solid light orange band with darker orange dots along it. */
+  .spring { stroke-width: 3; stroke-linecap: round; }
+  .spring.base { stroke: #ffcf9e; }
+  .spring.dots { stroke: #e06c00; stroke-dasharray: 0 6; }
   .bounds { fill: none; stroke: var(--muted); stroke-dasharray: 4 4; }
 </style>
 <header>
@@ -35,9 +37,10 @@
   <button id="reheat">Reheat</button>
   <label><input type="checkbox" id="springs"> Show routing springs</label>
   <label><input type="checkbox" id="motion"> Animate lanes</label>
+  <label title="While a node is dragged, every other node stays where it is"><input type="checkbox" id="lock"> Lock other nodes</label>
   <label><input type="checkbox" id="dark"> Dark mode</label>
   <span id="status"></span>
-  <span style="color: var(--muted)">Drag a node to move it (it stays pinned); drag a wire's run to reroute it by hand; double-click a node to unpin it.</span>
+  <span style="color: var(--muted)">Drag a node to move it (it stays pinned; with Lock other nodes, nothing else moves); drag a wire's run to reroute it by hand; double-click a node to unpin it.</span>
 </header>
 <div id="tuning" title="Routing springs: how the wires' runs move while the layout animates"></div>
 <svg id="svg"></svg>
@@ -46,7 +49,7 @@
   "d3-quadtree":"https://cdn.jsdelivr.net/npm/d3-quadtree@3/+esm",
   "d3-timer":"https://cdn.jsdelivr.net/npm/d3-timer@3/+esm"}}</script>
 <script type="module">
-import {forceBox, forceBuoyancy, forceCollide, forceManyBody, forcePortLink, forceSimulation, moveSegment, orthogonalRouter, portPosition, routePortLinks} from "../src/index.js";
+import {forceBox, forceBuoyancy, forceCollide, forceManyBody, forcePortLink, forceSimulation, moveSegment, nodeBox, orthogonalRouter, portPosition, routePortLinks} from "../src/index.js";
 
 const svg = document.getElementById("svg");
 const NS = "http://www.w3.org/2000/svg";
@@ -224,7 +227,18 @@ function draw() {
   updateFocus();
   layer.springs.replaceChildren();
   for (const s of router.springList()) {
-    el("line", {class: `spring ${s.kind}`, x1: s.from[0], y1: s.from[1], x2: s.to[0], y2: s.to[1]}, layer.springs);
+    // The router sees each node with its ports' stubs; a node spring reaches on to the node's rectangle.
+    // One beside the ports' band only (a run passing a node's ports from the side) has no edge to end on.
+    const to = s.to.slice();
+    if (s.kind === "node" && s.obstacle < nodes.length) {
+      const b = nodeBox(nodes[s.obstacle]), k = s.from[0] === s.to[0] ? 1 : 0, along = 1 - k;
+      const lo = [b.x, b.y], hi = [b.x + b.width, b.y + b.height];
+      if (s.from[along] < lo[along] || s.from[along] > hi[along]) continue;
+      to[k] = Math.min(Math.max(to[k], lo[k]), hi[k]);
+    }
+    for (const part of ["base", "dots"]) {
+      el("line", {class: `spring ${part} ${s.kind}`, x1: s.from[0], y1: s.from[1], x2: to[0], y2: to[1]}, layer.springs);
+    }
   }
   document.getElementById("status").textContent = `alpha ${simulation.alpha().toFixed(3)} · searches ${router.searchCount()}`;
 }
@@ -264,15 +278,24 @@ function pointer(event) {
   return [event.clientX - r.left, event.clientY - r.top];
 }
 
+// Locked (the "Lock other nodes" box), every other node is pinned where it is for the drag and the
+// layout is not reheated: only the dragged node and its wires move, and nothing settles afterwards.
 function dragNode(g, n) {
   g.addEventListener("pointerdown", event => {
     event.preventDefault();
     g.setPointerCapture(event.pointerId);
     const [px, py] = pointer(event), dx = n.x - px, dy = n.y - py;
+    const locked = document.getElementById("lock").checked;
+    const held = locked ? nodes.filter(o => o !== n).map(o => [o, o.fx, o.fy]) : [];
+    for (const [o] of held) o.fx = o.x, o.fy = o.y;
     simulation.alphaTarget(0.3).restart();
     const move = e => { const [x, y] = pointer(e); n.fx = x + dx; n.fy = y + dy; };
     const up = () => {
       simulation.alphaTarget(0);
+      // Back as they were (pinned or free), with the layout stopped so that they stay put (a last tick
+      // would still let the collision force push apart nodes the dragged one was dropped on).
+      for (const [o, fx, fy] of held) o.fx = fx, o.fy = fy, o.vx = o.vy = 0;
+      if (locked) simulation.alpha(0).stop(), settle();
       g.removeEventListener("pointermove", move);
       g.removeEventListener("pointerup", up);
     };
