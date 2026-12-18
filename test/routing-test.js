@@ -260,3 +260,40 @@ it("orthogonalRouter.bounds keeps separated lanes inside the region", () => {
     for (const [x, y] of c.path) assert(x >= -20 && x <= 140 && y >= -10 && y <= 110, `${x},${y} is outside`);
   }
 });
+
+it("orthogonalRouter.shortcutPeriod lets a remembered detour give way to a shorter route", () => {
+  for (const period of [Infinity, 1]) {
+    let now = 0;
+    const source = {x: -40, y: 0, width: 80, height: 30};
+    const router = orthogonalRouter().clock(() => now).shortcutPeriod(period)
+        .obstacles([source, {x: 60, y: -60, width: 80, height: 30}]);
+    // The target is above its source: the wire goes up beside it and over its top (a ∩).
+    const c = connection([0, 40], [100, -70]);
+    router.route([c]);
+    assert.strictEqual(c.path[3][1], -80, "over the top, a clearance above the port");
+    // The target moves down: the remembered route still fits, but loops high above its port.
+    router.obstacles([source, {x: 60, y: -20, width: 80, height: 30}]);
+    c.to = [100, -30];
+    now = 0.5;
+    router.route([c]);
+    assert.strictEqual(c.path[3][1], -80, "kept until the period is up");
+    router.invalidate(); // route the same layout again (invalidating also makes the check due)
+    now = 2;
+    router.route([c]);
+    assertOrthogonal(c.path);
+    assert.strictEqual(c.path[3][1], period === Infinity ? -80 : -40, `with period ${period}: ${JSON.stringify(c.path)}`);
+  }
+});
+
+it("orthogonalRouter.stableLanes does not hold a U-shaped run further out than the router put it", () => {
+  const source = {x: -40, y: 0, width: 80, height: 30};
+  const router = orthogonalRouter().routeMemory(false).obstacles([source, {x: 60, y: -60, width: 80, height: 30}]);
+  const c = connection([0, 40], [100, -70]);
+  router.route([c]);
+  assert.strictEqual(c.path[3][1], -80);
+  // The target moves down: searched again, the run over its top comes down with it.
+  router.obstacles([source, {x: 60, y: -20, width: 80, height: 30}]);
+  c.to = [100, -30];
+  router.route([c]);
+  assert.strictEqual(c.path[3][1], -40, JSON.stringify(c.path));
+});

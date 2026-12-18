@@ -5,8 +5,9 @@
 // does every connection of a layout and then separates them: each interior run is centered in the free
 // channel it can slide in, and runs of different connections that would lie on top of each other are
 // spread into lanes at least laneSpacing apart, ordered to cross as few of their neighbors' stubs as
-// possible, then spread evenly across the channel they share (laneSpread). A run that was placed
-// before keeps its place where it still may (stableLanes), and runs glide to new places while the
+// possible, then spread evenly across the channel they share (laneSpread; a U-shaped run that wraps
+// round a node stays against it). A run that was placed before keeps its place where it still may
+// (stableLanes, never further out round a node than the router put it), and runs glide to new places while the
 // graph animates (stepLanes). route() skips all of it while the obstacles and the connections' end
 // points are unchanged, so calling it on every tick is cheap.
 //
@@ -59,6 +60,11 @@ function clamp(x, lo, hi) {
 function distance(a, b) {
   var dx = b[0] - a[0], dy = b[1] - a[1];
   return Math.sqrt(dx * dx + dy * dy);
+}
+
+function pathLength(path) {
+  for (var i = 1, sum = 0; i < path.length; ++i) sum += Math.abs(path[i][0] - path[i - 1][0]) + Math.abs(path[i][1] - path[i - 1][1]);
+  return sum;
 }
 
 function copyPath(path) {
@@ -403,6 +409,8 @@ function Router() {
   this._debugSprings = false;
   this._incrementalLanes = true;
   this._optimizePeriod = 0;
+  this._shortcutPeriod = 1;
+  this._shortcutStart = null; // when remembered routes were last checked for shortcuts; null: never
   this._clock = defaultClock;
   this._optimizeStart = null; // when the last optimization ran (clock seconds); null: never
   this.optimizePending = false;
@@ -574,6 +582,16 @@ Router.prototype = {
     if (!b) this.lastRoutes.clear();
     return this;
   },
+  // How often, in seconds on the clock, route() searches again for remembered routes with more than two
+  // turns, and takes the new route when it is shorter by more than two border spacings (1 by default;
+  // 0: every route(); Infinity: never). Without it a remembered route keeps a detour that the layout
+  // has since made needless (a wide loop round a node that moved away, say). It does not run while the
+  // layout is held (optimizePeriod()).
+  shortcutPeriod: function(seconds) {
+    if (!arguments.length) return this._shortcutPeriod;
+    this._shortcutPeriod = +seconds;
+    return this;
+  },
   // Whether route() lays out only the lanes near what changed, when it can (on by default).
   incrementalLanes: function(b) {
     if (!arguments.length) return this._incrementalLanes;
@@ -587,6 +605,7 @@ Router.prototype = {
   // Makes the next route() recompute even if the layout looks unchanged.
   invalidate: function() {
     this.routeKey = null;
+    this._shortcutStart = null; // and check remembered routes for shortcuts
     return this;
   },
   // Forgets the last positions stableLanes() keeps runs at.
@@ -873,6 +892,9 @@ Router.prototype = {
       return false;
     }
     var catchingUp = this.optimizePending; // a layout held back is due now: lay out everything
+    var shortcuts = due && this._routeMemory && this._shortcutPeriod < INF &&
+        (this._shortcutStart == null || now - this._shortcutStart >= this._shortcutPeriod);
+    if (shortcuts) this._shortcutStart = now;
     this.holdLayout = !due;
     this.optimizePending = this.holdLayout;
     if (due) this._optimizeStart = now;
@@ -928,7 +950,19 @@ Router.prototype = {
           reused = true;
         }
       }
-      if (!reused) c.path = self.evaluate(from, to, direction);
+      if (reused && shortcuts && c.path.length > 4) {
+        // A detour the layout no longer needs gives way to a clearly shorter route.
+        var fresh = self.evaluate(from, to, direction);
+        if (pathLength(fresh) < pathLength(c.path) - 2 * borderSpace) {
+          c.path = fresh;
+          asBefore.delete(c);
+          // Its runs take their new places: stable lanes would put them back on the detour.
+          self.lastRuns[0].delete(c);
+          self.lastRuns[1].delete(c);
+        }
+      } else if (!reused) {
+        c.path = self.evaluate(from, to, direction);
+      }
       if (self._routeMemory) routes.set(c, copyPath(c.path));
     });
     this.lastRoutes = routes; // connections that are gone are dropped
@@ -1290,6 +1324,7 @@ Router.prototype = {
         limitBy(farB, i + 2 === n - 1 ? portStub : innerStub, i + 2 === n - 1 ? hardPortStub : hardInnerStub);
         r.stubs = [[a[along], farA > r.pos ? 1 : -1], [b[along], farB > r.pos ? 1 : -1]];
         var zShape = (farA < r.pos) !== (farB < r.pos);
+        r.uShape = !zShape;
         // The obstacles beside the run. The clearance applies across only.
         for (var o = 0; o < obstacles.length; ++o) {
           var box = obstacles[o], o0 = boxPos(box, along), o1 = o0 + boxDim(box, along);
@@ -1326,7 +1361,13 @@ Router.prototype = {
           if (pk >= 0) r.previousShown = lastRuns.get(c)[pk].shown;
           // Holding the layout (optimizePeriod()), it stays at the place it was given.
           if (pk >= 0 && self.holdLayout) r.desired = clamp(lastRuns.get(c)[pk].target, lo, hi);
-          else if (!isNaN(r.previous)) r.desired = clamp(r.previous, lo, hi);
+          else if (!isNaN(r.previous)) {
+            var remembered = r.previous;
+            // A U-shaped run is not kept further out than the router put it (its legs would grow: a
+            // wide loop round a node that has since moved away), only as far in.
+            if (!zShape) remembered = r.stubs[0][1] > 0 ? Math.max(remembered, r.pos) : Math.min(remembered, r.pos);
+            r.desired = clamp(remembered, lo, hi);
+          }
         }
         if (self.userRoutes.has(c) || self.passFixed.has(c)) { // it stays: others keep clear of it
           r.fixed = true;
@@ -1388,7 +1429,7 @@ Router.prototype = {
       if (itemOf[root] < 0) {
         itemOf[root] = items.length;
         items.push({runs: [], lo: -INF, hi: INF, hardLo: -INF, hardHi: INF, desired: 0, pos: 0, y: 0,
-          a0: INF, a1: -INF, stubs: [], fixed: false, ends: [], previous: 0, previousShown: 0, hasPrevious: true, anchor: 0});
+          a0: INF, a1: -INF, stubs: [], fixed: false, uShape: true, ends: [], previous: 0, previousShown: 0, hasPrevious: true, anchor: 0});
       }
       var item = items[itemOf[root]], r = runs[i];
       item.runs.push(i);
@@ -1402,6 +1443,7 @@ Router.prototype = {
       item.a1 = Math.max(item.a1, r.a1);
       item.stubs.push(r.stubs[0], r.stubs[1]);
       item.fixed = item.fixed || r.fixed;
+      item.uShape = item.uShape && !!r.uShape;
       item.previous += r.fixed ? r.pos : r.previous;
       item.previousShown += r.fixed ? r.pos : r.previousShown;
       item.hasPrevious = item.hasPrevious && (r.fixed || !isNaN(r.previous));
@@ -1578,16 +1620,18 @@ Router.prototype = {
         return iFirst ? [i, j] : [j, i];
       };
       constraints = candidates.filter(function(c) { return Math.abs(items[c[0]].y - items[c[1]].y) < 4 * rest; }).map(orderPair);
-      // Groups: movable runs that may conflict and whose channels overlap, linked transitively.
+      // Groups: movable runs that may conflict and whose channels overlap, linked transitively. U-shaped
+      // runs stay out: spread, they would leave the node they wrap round, lengthening both their legs.
+      var spreads = function(item) { return !item.fixed && !item.uShape; };
       var group = iota(ni);
       candidates.forEach(function(c) {
         var a = items[c[0]], b = items[c[1]];
-        if (a.fixed || b.fixed) return;
+        if (!spreads(a) || !spreads(b)) return;
         if (Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) > 0) unite(group, c[0], c[1]);
       });
       var groups = new Array(ni);
       for (i = 0; i < ni; ++i) groups[i] = [];
-      for (i = 0; i < ni; ++i) if (!items[i].fixed) groups[find(group, i)].push(i);
+      for (i = 0; i < ni; ++i) if (spreads(items[i])) groups[find(group, i)].push(i);
       groups.forEach(function(list) {
         if (list.length < 2) return; // a lone run keeps its place (centered, or where it was)
         list.sort(function(a, b) { return items[a].y - items[b].y || a - b; });

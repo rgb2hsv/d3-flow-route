@@ -34,7 +34,7 @@
   <button id="shuffle">New graph</button>
   <button id="reheat">Reheat</button>
   <label><input type="checkbox" id="springs"> Show routing springs</label>
-  <label><input type="checkbox" id="motion" checked> Animate lanes</label>
+  <label><input type="checkbox" id="motion"> Animate lanes</label>
   <label><input type="checkbox" id="dark"> Dark mode</label>
   <span id="status"></span>
   <span style="color: var(--muted)">Drag a node to move it (it stays pinned); drag a wire's run to reroute it by hand; double-click a node to unpin it.</span>
@@ -65,7 +65,7 @@ const pick = array => array[Math.floor(random() * array.length)];
 // Every input port takes links from output ports of earlier layers: usually one, but some take two or
 // three (fan-in), and some links leave an output port that already feeds another (fan-out, up to four).
 function makeGraph() {
-  const layers = [9, 12, 12, 9], nodes = [], links = [];
+  const layers = [7, 9, 9, 7], nodes = [], links = [];
   layers.forEach((count, layer) => {
     for (let i = 0; i < count; ++i) {
       const inputs = layer === 0 ? 0 : 1 + Math.floor(random() * 3);
@@ -323,8 +323,6 @@ const tuning = [
   {name: "Lane damping", min: 0.1, max: 3, step: 0.05, value: 1, unit: "ζ", apply: v => router.laneDamping(v)},
   {name: "Max acceleration", min: 10, max: 1000, step: 10, value: 300, unit: "lanes/s²", apply: v => router.laneAcceleration(v)},
   {name: "Node spring strength", min: 0, max: 20, step: 0.5, value: 4, unit: "× pull", apply: v => router.nodeSpringStrength(v)},
-  {name: "Node spring length", min: 0, max: 40, step: 1, value: 0, unit: "px (0: auto)", apply: v => router.nodeSpringLength(v), relayout: true},
-  {name: "Lane spacing", min: 0, max: 30, step: 1, value: 0, unit: "px (0: auto)", apply: v => router.laneSpacing(v), relayout: true},
   {name: "Lane spread", min: 1, max: 4, step: 0.1, value: 2, unit: "× spacing", apply: v => router.laneSpread(v), relayout: true},
   {name: "Optimize period", min: 0, max: 3, step: 0.1, value: 1, unit: "s", apply: v => { optimizePeriod = v; }}
 ];
