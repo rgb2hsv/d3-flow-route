@@ -1,47 +1,155 @@
-# d3-force
+# d3-flow-route
 
-<a href="https://d3js.org"><img src="https://github.com/d3/d3/raw/main/docs/public/logo.svg" width="256" height="256"></a>
+Force-directed layout and orthogonal wire routing for dataflow graphs: graphs whose nodes are rectangles with input ports along the top and output ports along the bottom, and whose links run from an output port down to an input port.
 
-This module implements a [velocity Verlet](https://en.wikipedia.org/wiki/Verlet_integration) numerical integrator for simulating physical forces on particles. Force simulations can be used to visualize [networks](https://observablehq.com/@d3/force-directed-graph/2?intent=fork) and [hierarchies](https://observablehq.com/@d3/force-directed-tree?intent=fork), and to resolve [collisions](./d3-force/collide.md) as in [bubble charts](http://www.nytimes.com/interactive/2012/09/06/us/politics/convention-word-counts.html).
+d3-flow-route is built on [d3-force](https://github.com/d3/d3-force). It includes everything d3-force has (the simulation and its forces) and adds:
 
-## Resources
+* **Layout forces for port graphs:** springs between ports that turn links to point down the flow, buoyancy that floats sources up and sinks down, and walls that keep nodes and their ports inside a region.
+* **An orthogonal router** that draws each link as horizontal and vertical runs around the nodes, spreads parallel runs into lanes, lets links from one port share a trunk, and keeps routes stable while the layout moves.
 
-* [Documentation](https://d3js.org/d3-force)
-* [Examples](https://observablehq.com/@d3/-/collection/d3-force)
-* [Releases](https://github.com/d3/d3-force/releases)
-* [Getting help](https://d3js.org/community)
+See [examples/port-graph.html](./examples/port-graph.html) for an interactive demo. Drag nodes, drag a wire's run to reroute it by hand, hover a wire or port to highlight it, and tune the routing springs.
 
+## Quick start
 
-## Port graphs
-
-Forces and a connection router for dataflow graphs whose nodes are rectangles with ports. A node is centered at (*x*, *y*) and is *width* × *height*; its *inputs* input ports sit evenly spaced along its top edge and its *outputs* output ports along its bottom edge, each sticking out *portLength* (default 0). Links run from an output port (*link*.sourcePort, an index into *link*.source's outputs) down to an input port (*link*.targetPort). See [examples/port-graph.html](./examples/port-graph.html).
+d3-flow-route is an ES module with three dependencies: [d3-dispatch](https://github.com/d3/d3-dispatch), [d3-quadtree](https://github.com/d3/d3-quadtree) and [d3-timer](https://github.com/d3/d3-timer).
 
 ```js
-const simulation = d3.forceSimulation(nodes)
-    .force("charge", d3.forceManyBody().strength(-500))
-    .force("collide", d3.forceCollide(d => Math.hypot(d.width, d.height) / 2 + 12))
-    .force("link", d3.forcePortLink(links).distance(50))
-    .force("buoyancy", d3.forceBuoyancy())
-    .force("box", d3.forceBox(0, 0, width, height)); // last
+import {
+  forceSimulation, forceManyBody, forceCollide,
+  forcePortLink, forceBuoyancy, forceBox,
+  orthogonalRouter, routePortLinks
+} from "d3-flow-route";
 
-const router = d3.orthogonalRouter();
+// A node is centered at (x, y), is width × height, and has inputs input ports along its top and
+// outputs output ports along its bottom, each sticking out portLength.
+const nodes = [
+  {id: "a", width: 80, height: 30, inputs: 0, outputs: 2, portLength: 10},
+  {id: "b", width: 80, height: 30, inputs: 1, outputs: 1, portLength: 10},
+  {id: "c", width: 80, height: 30, inputs: 2, outputs: 0, portLength: 10}
+];
+
+// A link runs from output port sourcePort of its source to input port targetPort of its target.
+const links = [
+  {source: "a", sourcePort: 0, target: "b", targetPort: 0},
+  {source: "a", sourcePort: 1, target: "c", targetPort: 0},
+  {source: "b", sourcePort: 0, target: "c", targetPort: 1}
+];
+
+const box = forceBox(0, 0, width, height).margin(20);
+const router = orthogonalRouter().bounds(box.extent());
+
+const simulation = forceSimulation(nodes)
+    .force("charge", forceManyBody().strength(-500))
+    .force("collide", forceCollide(d => Math.hypot(d.width, d.height) / 2 + 12))
+    .force("link", forcePortLink(links).id(d => d.id).distance(50))
+    .force("buoyancy", forceBuoyancy())
+    .force("box", box); // last
+
 simulation.on("tick", () => {
   router.laneMotion(true).optimizePeriod(1);
-  d3.routePortLinks(router, nodes, links); // sets link.path
+  routePortLinks(router, nodes, links); // sets each link.path: [[x, y], …]
   router.stepLanes(secondsSinceLastTick, links);
+  draw();
 });
+
 simulation.on("end", () => {
   router.laneMotion(false).optimizePeriod(0).invalidate();
-  d3.routePortLinks(router, nodes, links);
+  routePortLinks(router, nodes, links);
+  draw();
 });
 ```
 
-**forcePortLink**(*links*) is a spring between each link's ports, like [forceLink](https://d3js.org/d3-force/link) with the same *id*, *strength*, *distance* and *iterations*, plus a turning term: *link*.angleStrength(*strength*) (default 0.1) turns each link toward *link*.direction(*direction*) (default [0, 1], down). A distance or direction accessor that returns null keeps the link's length or heading as it is when the force is initialized.
+Draw each link as a polyline through *link*.path.
 
-**forceBuoyancy**() pulls each node along *buoyancy*.angle(*angle*) (default π/2, down) with *buoyancy*.strength(*strength*) (default 1) times its buoyancy: 1 sinks, 0 is neutral, −1 floats. By default a node's buoyancy is *node*.buoyancy, or from its ports: sources (no inputs) float and sinks (no outputs) sink.
+## API reference
 
-**forceBox**(*x0*, *y0*, *x1*, *y1*) keeps every node's rectangle, with its port stubs and *box*.margin(*margin*) (default 0) around it, inside the box, and its walls push nodes that come near them away (*box*.strength, default 1000, falling off with the cube of the distance; *box*.distanceMin, default 10). *box*.clamp(false) leaves only the push. Add it last.
+For **forceSimulation**, **forceLink**, **forceManyBody**, **forceCollide**, **forceCenter**, **forceX**, **forceY** and **forceRadial**, see the [d3-force documentation](https://d3js.org/d3-force). They work the same here.
 
-**orthogonalRouter**() routes connections ({from, to, direction, path}) around the obstacles set by *router*.obstacles(*boxes*), and inside *router*.bounds([[*x0*, *y0*], [*x1*, *y1*]]) when set (its edges act as obstacles too: pass the box's extent, with a box margin of about two border spacings so wires have room at the edges), with an A* search over axis-aligned runs, then separates them: runs are centered in their channels, runs of different connections are spread into lanes at least *router*.laneSpacing() apart (default: *router*.borderSpacing(), 10) and evenly across their channel (*router*.laneSpread, default 2; a U-shaped run that wraps round a node stays against it), connections from one port share a trunk, and a run keeps its place while it may (*router*.stableLanes). With *router*.routeMemory (on by default) a route keeps its turns while it still fits, so routes do not flip as nodes move; every *router*.shortcutPeriod(*seconds*) (default 1, and after *router*.invalidate()) a remembered route with more than two turns is searched again and replaced when the new route is shorter by more than two border spacings, so detours the layout no longer needs do not linger. *router*.route(*connections*) returns false and does nothing when nothing changed. While the layout moves, *router*.laneMotion(true) and *router*.stepLanes(*seconds*, *connections*) glide runs to their places as springs (*router*.laneFrequency, default 8 rad/s; *router*.laneDamping, default 1, critically damped; *router*.laneAcceleration, default 300 lane spacings/s²), pushed off nodes closer than *router*.nodeSpringLength (default: the border spacing) by node springs (*router*.nodeSpringStrength, default 4), and *router*.optimizePeriod(*seconds*) re-optimizes at most that often. *router*.setUserRoute(*connection*, *path*) keeps a hand-drawn route (see **moveSegment**(*path*, *k*, *delta*, *stub*)); *router*.debugSprings(true) and *router*.springList() expose the routing springs for drawing: each ({kind, from, to, stretch}) joins a run to the run of another connection (kind "lane") or to the edge of the obstacle it pushes off (kind "node", with *obstacle* its index in *router*.obstacles()), where the two lie alongside each other.
+### Ports
 
-**routePortLinks**(*router*, *nodes*, *links*) sets the router's obstacles to the nodes' rectangles with their ports and each link's ends from its ports, and routes the links. **portPosition**(*node*, *type*, *index*), **nodeBox**(*node*) and **portBox**(*node*) (the rectangle with its port stubs) give the geometry.
+**portPosition**(*node*, *type*, *index*) returns the [*x*, *y*] position of a node's input port (*type* "input") or output port (*type* "output") at *index*: ports are spaced evenly along the node's top (inputs) or bottom (outputs) edge, at the end of a stub *node*.portLength (default 0) long.
+
+**nodeBox**(*node*) returns the node's rectangle, {x, y, width, height}, with *x* and *y* its top-left corner.
+
+**portBox**(*node*) returns the node's rectangle extended by its port stubs: up by *node*.portLength when it has inputs, and down when it has outputs. The router uses these as obstacles, so wires keep clear of ports too.
+
+**routePortLinks**(*router*, *nodes*, *links*) sets the router's obstacles to the nodes' port boxes, sets each link's *from* and *to* to its ports and its *direction* to "south", and routes the links. It returns what *router*.route returns.
+
+### Forces
+
+**forcePortLink**(*links*) is a spring between each link's ports, like [forceLink](https://d3js.org/d3-force/link) with the same *id*, *strength*, *distance* (default 30) and *iterations*. It adds a turning term: *link*.angleStrength(*strength*) (default 0.1) turns each link toward *link*.direction(*direction*) (default [0, 1], down). A distance or direction accessor that returns null keeps the link's length or heading as it is when the force is initialized.
+
+**forceBuoyancy**() pulls each node along *buoyancy*.angle(*angle*) (default π/2, down) with *buoyancy*.strength(*strength*) (default 1) times the node's buoyancy: 1 sinks, 0 is neutral and −1 floats. By default a node's buoyancy is *node*.buoyancy if set; otherwise sources (no inputs) float and sinks (no outputs) sink.
+
+**forceBox**(*x0*, *y0*, *x1*, *y1*) keeps each node inside the box: its rectangle, its port stubs and *box*.margin(*margin*) (default 0) around them. Leave a margin of about two router border spacings so wires have room to pass between nodes and the walls. The walls also push nearby nodes away, falling off with the cube of the distance (*box*.strength, default 1000; *box*.distanceMin, default 10). *box*.clamp(false) keeps only the push. *box*.extent() returns [[*x0*, *y0*], [*x1*, *y1*]]. Add this force last, so it sees the velocities the other forces left.
+
+### Router
+
+**orthogonalRouter**() returns a router. It routes connections, objects with {from, to, direction, path}, where *direction* ("south", "north", "east" or "west") is the way the wire leaves *from* and enters *to*. *router*.route(*connections*) sets each connection's *path*.
+
+**Obstacles and bounds**
+
+* *router*.obstacles(*boxes*) sets the boxes, {x, y, width, height}, that routes go around.
+* *router*.bounds([[*x0*, *y0*], [*x1*, *y1*]]) keeps routes inside a region: its edges act as obstacles. Pass the box force's extent. null (the default) means no bounds.
+* *router*.borderSpacing(*spacing*) sets the clearance kept from obstacles and the length of port stubs (default 10).
+
+**Routing**
+
+* Each route is found with an A* search over horizontal and vertical runs, preferring fewer bends.
+* *router*.route(*connections*) returns false, and leaves the paths as they are, when nothing it depends on has changed.
+* *router*.routeMemory(*memory*) keeps each route's bends while they still fit, so routes don't flip as nodes move (on by default).
+* *router*.shortcutPeriod(*seconds*) sets how often a remembered route with more than two bends is searched again (default 1, and after *router*.invalidate()). The new route replaces it when it is shorter by more than two border spacings, so detours the layout no longer needs don't linger. Infinity turns this off.
+* *router*.optimizePeriod(*seconds*) re-optimizes routes at most this often while the layout moves (default 0: every route).
+* *router*.invalidate() makes the next route() recompute everything.
+
+**Lanes**
+
+* *router*.separateLanes(*separate*) turns lane separation on or off (on by default). Runs are centered in their channels, runs of different connections are spread into lanes, and connections from one port share a trunk.
+* *router*.laneSpacing(*spacing*) sets the minimum gap between lanes (default: the border spacing).
+* *router*.laneSpread(*factor*) spreads runs that share a channel evenly, up to this many lane spacings apart (default 2). A U-shaped run that wraps around a node stays against it.
+* *router*.stableLanes(*stable*) keeps a run where it was while it still may (on by default), but never farther out around a node than the router placed it.
+
+**Lane motion**
+
+While the layout moves, runs can glide to their new places as springs instead of jumping there.
+
+* *router*.laneMotion(true) turns this on. *router*.stepLanes(*seconds*, *connections*) advances it, and returns whether any run is still moving.
+* *router*.laneFrequency(*omega*) sets the springs' natural frequency (default 8 rad/s).
+* *router*.laneDamping(*zeta*) sets their damping ratio (default 1, critically damped).
+* *router*.laneAcceleration(*a*) caps how fast a run accelerates (default 300 lane spacings/s²).
+* *router*.nodeSpringStrength(*strength*) and *router*.nodeSpringLength(*length*) set the node springs that push moving runs off nodes closer than *length* (default 4, and the border spacing).
+
+**User routes**
+
+* *router*.setUserRoute(*connection*, *path*) keeps a hand-drawn route. Its stubs follow the ports as nodes move, as long as they still fit. *router*.clearUserRoute(*connection*) drops it.
+* **moveSegment**(*path*, *k*, *delta*, *stub*) slides run *k* of *path* across by *delta*, in place. Its neighbors stretch, and a port's stub keeps *stub* of its length at the port. Use it to let users drag a wire's run.
+
+**Debugging**
+
+* *router*.debugSprings(true) makes the router report its springs, and *router*.springList() returns them.
+* Each spring is {kind, from, to, stretch}. A "lane" spring joins a run to the run of another connection. A "node" spring joins a run to the edge of the obstacle it pushes off; its *obstacle* is that obstacle's index in *router*.obstacles(). Springs are only reported where the two things they join lie alongside each other.
+
+**Helpers**
+
+* **tidyPath**(*path*) removes repeated and collinear points from a path, in place.
+* **segmentIntersectsBox**(*a*, *b*, *box*) returns whether the segment from *a* to *b* crosses *box*.
+
+## Development
+
+```bash
+pnpm install
+```
+
+```bash
+pnpm test
+```
+
+```bash
+pnpm lint
+```
+
+`pnpm run prepublishOnly` builds `dist/d3-flow-route.mjs`, `dist/d3-flow-route.min.mjs`, `dist/d3-flow-route.js` and `dist/d3-flow-route.min.js`. The UMD builds extend the global `d3`.
+
+## Credits
+
+d3-flow-route is a fork of [d3-force](https://github.com/d3/d3-force) by Mike Bostock. Its port graph forces and router are modeled on a dataflow graph system's force layout and avoidance routing. It is released under the [ISC license](./LICENSE).

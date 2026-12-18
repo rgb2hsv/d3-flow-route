@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import {it} from "vitest";
-import {moveSegment, orthogonalRouter, segmentIntersectsBox, tidyPath} from "d3-force";
+import {moveSegment, orthogonalRouter, segmentIntersectsBox, tidyPath} from "d3-flow-route";
 
 function assertOrthogonal(path) {
   for (let i = 0; i + 1 < path.length; ++i) {

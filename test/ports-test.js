@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import {it} from "vitest";
-import {forceBox, forceBuoyancy, forcePortLink, forceSimulation, nodeBox, orthogonalRouter, portBox, portPosition, routePortLinks} from "d3-force";
+import {forceBox, forceBuoyancy, forcePortLink, forceSimulation, nodeBox, orthogonalRouter, portBox, portPosition, routePortLinks} from "d3-flow-route";
 
 function node(x, y, inputs, outputs) {
   return {x, y, width: 40, height: 20, inputs, outputs};
