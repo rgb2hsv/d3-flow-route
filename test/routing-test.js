@@ -320,3 +320,59 @@ it("orthogonalRouter.debugSprings join runs to runs or nodes, never empty space"
     else assert(onEdge(s.to, router.obstacles()[s.obstacle]), `node spring ends off its node: ${JSON.stringify(s)}`);
   }
 });
+
+it("orthogonalRouter.route spreads crowded port legs into lanes", () => {
+  // Two ports 4 apart, each with a long leg down to a target far off to the side: on their ports'
+  // lines the legs would run 4 apart all the way down.
+  const router = orthogonalRouter().laneSpacing(10).debugSprings(true);
+  const connections = [connection([0, 0], [200, 300]), connection([4, 0], [-200, 300])];
+  router.route(connections);
+  const vertical = [];
+  for (const c of connections) {
+    assertOrthogonal(c.path);
+    assert.deepStrictEqual(c.path[0], c.from);
+    assert.deepStrictEqual(c.path[c.path.length - 1], c.to);
+    assert.strictEqual(c.path[0][0], c.path[1][0], "leaves its port straight down");
+    for (let i = 1; i + 1 < c.path.length; ++i) assert(!(c.path[i][0] === c.path[i - 1][0] && c.path[i][1] === c.path[i - 1][1]), "no empty runs");
+    // Past the ports' stubs, which stay on the ports' lines.
+    vertical.push(c.path.slice(1, -2).map((a, i) => [a, c.path[i + 2]]).filter(([a, b]) => a[0] === b[0]));
+  }
+  // Wherever their vertical runs lie side by side (past the ports' stubs), they are a lane apart.
+  let alongside = 0;
+  for (const [a0, a1] of vertical[0]) for (const [b0, b1] of vertical[1]) {
+    const overlap = Math.min(Math.max(a0[1], a1[1]), Math.max(b0[1], b1[1])) - Math.max(Math.min(a0[1], a1[1]), Math.min(b0[1], b1[1]));
+    if (overlap <= 1) continue;
+    alongside += overlap;
+    assert(Math.abs(a0[0] - b0[0]) >= 10 - 1e-6, `runs ${Math.abs(a0[0] - b0[0])} apart: ${JSON.stringify(connections.map(c => c.path))}`);
+  }
+  assert(alongside > 100, JSON.stringify(connections.map(c => c.path)));
+  // A spring holds them apart.
+  assert(router.springList().some(s => s.kind === "lane" && s.from[1] === s.to[1]), JSON.stringify(router.springList()));
+});
+
+it("orthogonalRouter.route leaves a port leg on its port's line when nothing crowds it", () => {
+  const c = connection([0, 0], [200, 300]);
+  orthogonalRouter().route([c]);
+  assert.strictEqual(c.path.length, 4, JSON.stringify(c.path));
+});
+
+it("orthogonalRouter.route does not chain connections that share no port into one trunk", () => {
+  // a shares its source with b and its destination with c; b and c share nothing, and their middle runs
+  // run side by side over [50, 100].
+  const a = connection([0, 0], [50, 200]), b = connection([0, 0], [150, 200]), c = connection([100, 0], [50, 200]);
+  const router = orthogonalRouter().laneSpacing(10);
+  router.route([a, b, c]);
+  const middle = p => p.slice(1, -1).find((q, i, r) => i + 1 < r.length && q[1] === r[i + 1][1]);
+  const yb = middle(b.path)[1], yc = middle(c.path)[1];
+  assert(Math.abs(yb - yc) >= 10 - 1e-6, `b at ${yb}, c at ${yc}: ${JSON.stringify([a.path, b.path, c.path])}`);
+});
+
+it("orthogonalRouter.evaluate takes another channel round a costly one", () => {
+  const router = orthogonalRouter().borderSpacing(10).obstacles([{x: -50, y: 40, width: 110, height: 20}]);
+  const plain = router.evaluate([0, 0], [0, 100], "south");
+  assert(plain.some(p => p[0] < -50), JSON.stringify(plain)); // round the nearer, left end
+  const costly = [{axis: 1, a0: 0, a1: 100, lo: -70, hi: -50, weight: 5}];
+  const path = router.evaluate([0, 0], [0, 100], "south", costly);
+  assertOrthogonal(path);
+  assert(path.some(p => p[0] > 60) && !path.some(p => p[0] < -50), JSON.stringify(path));
+});

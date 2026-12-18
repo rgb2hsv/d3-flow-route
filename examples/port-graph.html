@@ -18,11 +18,12 @@
   .node.sink rect.body { fill: var(--sink); stroke: var(--sink-stroke); }
   .node text { fill: var(--fg); font-size: 11px; font-weight: 600; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
   .port { stroke: var(--bg); stroke-width: 1; stroke-linejoin: round; } .port.in { fill: var(--port-in); } .port.out { fill: var(--port-out); }
-  .link { fill: none; stroke: var(--edge); stroke-width: 2; stroke-linejoin: round; }
+  .link { fill: none; stroke: var(--edge); stroke-width: 2; stroke-linejoin: round; opacity: 0.55; }
   .link.user { stroke-dasharray: 6 3; }
+  .link.pending { stroke-dasharray: 2 4; }
   .hit { fill: none; stroke: transparent; stroke-width: 10; cursor: move; }
   .halo { fill: none; stroke: none; stroke-width: 9; stroke-linejoin: round; stroke-linecap: round; }
-  .wire.focus .link { stroke: var(--focus); stroke-width: 3.5; }
+  .wire.focus .link { stroke: var(--focus); stroke-width: 3.5; opacity: 1; }
   .wire.focus .halo { stroke: var(--bg); }
   .port.focus { stroke: var(--focus); stroke-width: 1.5; }
   .port-hit { fill: transparent; cursor: pointer; }
@@ -35,14 +36,14 @@
 <header>
   <button id="shuffle">New graph</button>
   <button id="reheat">Reheat</button>
+  <button id="reroute" title="Route every wire again where the nodes are now">Reroute</button>
   <label><input type="checkbox" id="springs"> Show routing springs</label>
-  <label><input type="checkbox" id="motion"> Animate lanes</label>
   <label title="While a node is dragged, every other node stays where it is"><input type="checkbox" id="lock"> Lock other nodes</label>
   <label><input type="checkbox" id="dark"> Dark mode</label>
   <span id="status"></span>
-  <span style="color: var(--muted)">Drag a node to move it (it stays pinned; with Lock other nodes, nothing else moves); drag a wire's run to reroute it by hand; double-click a node to unpin it.</span>
+  <span style="color: var(--muted)">Drag a node to move it (it stays pinned; with Lock other nodes, nothing else moves); wires are routed again when you let go; drag a wire's run to reroute it by hand; double-click a node to unpin it.</span>
 </header>
-<div id="tuning" title="Routing springs: how the wires' runs move while the layout animates"></div>
+<div id="tuning" title="How the router spreads the wires' runs"></div>
 <svg id="svg"></svg>
 <script type="importmap">{"imports":{
   "d3-dispatch":"https://cdn.jsdelivr.net/npm/d3-dispatch@3/+esm",
@@ -108,7 +109,9 @@ function makeGraph() {
   return {nodes, links};
 }
 
-let nodes, links, simulation, router, box, lastTick;
+let nodes, links, simulation, router, box;
+// Whether the user is changing the graph (dragging a node): meanwhile every wire is drawn dotted.
+let editing = false;
 const layer = {bounds: el("rect", {class: "bounds"}, svg), links: el("g", {}, svg), springs: el("g", {}, svg), nodes: el("g", {}, svg)};
 
 function bounds() {
@@ -131,6 +134,7 @@ function start() {
   // router keeps wires inside the same region.
   box = forceBox(x0, y0, x1, y1).margin(2 * router.borderSpacing());
   router.bounds(box.extent());
+  endRelax();
   if (simulation) simulation.stop();
   simulation = forceSimulation(nodes)
       .force("charge", forceManyBody().strength(-1200))
@@ -138,32 +142,82 @@ function start() {
       .force("link", forcePortLink(links).id(d => d.id).distance(80).angleStrength(0.15))
       .force("buoyancy", forceBuoyancy().strength(4))
       .force("box", box)
-      .on("tick", tick)
-      .on("end", settle);
-  lastTick = performance.now();
+      .stop();
+  // The first layout runs to rest before anything is drawn, and is then routed once.
+  for (const l of links) l.shown = null;
+  while (simulation.alpha() >= simulation.alphaMin()) simulation.tick();
+  simulation.alpha(0).on("tick", tick).on("end", atRest);
   buildNodes();
+  settle();
 }
 
+// Routing runs only when the graph changes: once the first layout is at rest, when a dragged node is
+// let go, on Reroute, and when the layout comes to rest after Reheat or a resize. While nodes move, the forces run
+// but the wires are not routed: a wire whose ports moved since it was routed is drawn as a plain
+// orthogonal placeholder between them, and every other wire keeps its route. While a node is dragged,
+// every wire is dotted.
 function tick() {
-  const now = performance.now(), seconds = Math.min(0.1, (now - lastTick) / 1000);
-  lastTick = now;
-  const animate = document.getElementById("motion").checked;
-  // While the layout moves, the elbows glide to their places on the simulation's clock and the routes
-  // are re-optimized once a second; at rest, on every change.
-  router.laneMotion(animate).optimizePeriod(optimizePeriod);
-  routePortLinks(router, nodes, links);
-  if (animate) router.stepLanes(seconds, links);
+  for (const l of links) {
+    const from = portPosition(l.source, "output", l.sourcePort || 0), to = portPosition(l.target, "input", l.targetPort || 0);
+    const p = l.path;
+    const routed = p && p.length > 1 && near(p[0], from) && near(p[p.length - 1], to);
+    l.shown = routed ? null : placeholder(from, to);
+  }
   draw();
 }
 
-function settle() {
-  router.laneMotion(false).optimizePeriod(0).invalidate();
+// After a drag is let go, the forces run on for a while (relaxing), with the wires whose nodes move
+// drawn as placeholders; when it is over (or the layout comes to rest first), the layout stops and the
+// wires are routed again, so every wire is solid once the change is done. Another drag, Reroute, Reheat
+// or a resize cuts it short (endRelax) and routes in its own time.
+let relaxSeconds = 3; // the Settle time slider
+let relaxTimer = null;
+function relax() {
+  clearTimeout(relaxTimer);
+  relaxTimer = setTimeout(atRest, relaxSeconds * 1000);
+  simulation.restart();
+}
+function endRelax() {
+  if (relaxTimer == null) return;
+  clearTimeout(relaxTimer);
+  relaxTimer = null;
+  simulation.stop();
+}
+function atRest() {
+  endRelax();
+  settle();
+}
+
+// Routes the wires where the nodes are now. The router keeps what it routed last: wires whose ports
+// did not move and that no moved node comes near keep their routes, and only the lanes near what
+// changed are laid out again. `fresh` drops that memory and routes every wire anew (Reroute).
+function settle(fresh) {
+  if (fresh) router.invalidate();
   routePortLinks(router, nodes, links);
+  for (const l of links) l.shown = null;
   draw();
+}
+
+function near(a, b) {
+  return Math.abs(a[0] - b[0]) < 0.5 && Math.abs(a[1] - b[1]) < 0.5;
+}
+
+// Down from the output port and up into the input port, with one bend in between, or, when the input
+// is not far enough below, across between the two nodes and back.
+function placeholder([x0, y0], [x1, y1]) {
+  const s = router.borderSpacing();
+  if (y1 - y0 >= 2 * s) {
+    const ym = (y0 + y1) / 2;
+    return [[x0, y0], [x0, ym], [x1, ym], [x1, y1]];
+  }
+  const xm = (x0 + x1) / 2;
+  return [[x0, y0], [x0, y0 + s], [xm, y0 + s], [xm, y1 - s], [x1, y1 - s], [x1, y1]];
 }
 
 function buildNodes() {
   layer.nodes.replaceChildren();
+  layer.links.replaceChildren(); // a new graph's wires make their elements as they are first drawn
+  drawnSprings = null;
   for (const n of nodes) {
     // Sources (outputs only) and sinks (inputs only) are colored apart from the steps between them.
     const role = n.inputs === 0 ? " source" : n.outputs === 0 ? " sink" : "";
@@ -212,21 +266,38 @@ function draw() {
   const [[x0, y0], [x1, y1]] = box.extent();
   Object.entries({x: x0, y: y0, width: x1 - x0, height: y1 - y0}).forEach(([k, v]) => layer.bounds.setAttribute(k, v));
   for (const n of nodes) n.dom.setAttribute("transform", `translate(${n.x},${n.y})`);
-  layer.links.replaceChildren();
+  // Each wire's elements are made once and then only updated: what changed of its path and its class.
   for (const link of links) {
-    link.dom = null;
-    if (!link.path || link.path.length < 2) continue;
-    const d = roundedPath(link.path, 6), g = el("g", {class: "wire"}, layer.links);
-    el("path", {class: "halo", d}, g);
-    el("path", {class: "link" + (router.hasUserRoute(link) ? " user" : ""), d}, g);
-    const hit = el("path", {class: "hit", d}, g);
-    hit.__link = link;
-    link.dom = g;
-    dragRun(hit, link);
+    if (!link.wire) {
+      const g = el("g", {class: "wire"}, layer.links);
+      link.wire = {g, halo: el("path", {class: "halo"}, g), line: el("path", {class: "link"}, g), hit: el("path", {class: "hit"}, g), d: null, cls: null};
+      link.wire.hit.__link = link;
+      dragRun(link.wire.hit, link);
+    }
+    const w = link.wire, path = link.shown || link.path, visible = !!path && path.length >= 2;
+    link.dom = visible ? w.g : null;
+    w.g.style.display = visible ? "" : "none";
+    if (!visible) continue;
+    const d = roundedPath(path, 6), cls = "link" + (editing ? " pending" : router.hasUserRoute(link) ? " user" : "");
+    if (d !== w.d) for (const e of [w.halo, w.line, w.hit]) e.setAttribute("d", d);
+    if (cls !== w.cls) w.line.setAttribute("class", cls);
+    w.d = d;
+    w.cls = cls;
   }
   updateFocus();
+  // The springs belong to the last routing; while wires wait to be routed again they are hidden. They
+  // are drawn again only when the router has new ones.
+  const springs = links.some(l => l.shown) ? NO_SPRINGS : router.springList();
+  if (springs !== drawnSprings) drawSprings(springs);
+  document.getElementById("status").textContent = `alpha ${simulation.alpha().toFixed(3)} · searches ${router.searchCount()}`;
+}
+
+const NO_SPRINGS = [];
+let drawnSprings = null;
+function drawSprings(springs) {
+  drawnSprings = springs;
   layer.springs.replaceChildren();
-  for (const s of router.springList()) {
+  for (const s of springs) {
     // The router sees each node with its ports' stubs; a node spring reaches on to the node's rectangle.
     // One beside the ports' band only (a run passing a node's ports from the side) has no edge to end on.
     const to = s.to.slice();
@@ -240,7 +311,6 @@ function draw() {
       el("line", {class: `spring ${part} ${s.kind}`, x1: s.from[0], y1: s.from[1], x2: to[0], y2: to[1]}, layer.springs);
     }
   }
-  document.getElementById("status").textContent = `alpha ${simulation.alpha().toFixed(3)} · searches ${router.searchCount()}`;
 }
 
 // The wires under the pointer are focused: the wire itself, or every wire leaving or entering the port
@@ -278,31 +348,50 @@ function pointer(event) {
   return [event.clientX - r.left, event.clientY - r.top];
 }
 
-// Locked (the "Lock other nodes" box), every other node is pinned where it is for the drag and the
-// layout is not reheated: only the dragged node and its wires move, and nothing settles afterwards.
+// While a node is dragged the layout's forces run (with "Lock other nodes", every other node is pinned
+// where it is, so only the dragged node and its wires move). On release the wires are routed again;
+// then, unless locked, the forces run on for relaxSeconds (relax) and the wires are routed once more.
 function dragNode(g, n) {
   g.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
     event.preventDefault();
-    g.setPointerCapture(event.pointerId);
-    const [px, py] = pointer(event), dx = n.x - px, dy = n.y - py;
+    const id = event.pointerId, [px, py] = pointer(event), dx = n.x - px, dy = n.y - py;
     const locked = document.getElementById("lock").checked;
+    endRelax();
+    editing = true;
     const held = locked ? nodes.filter(o => o !== n).map(o => [o, o.fx, o.fy]) : [];
     for (const [o] of held) o.fx = o.x, o.fy = o.y;
     simulation.alphaTarget(0.3).restart();
-    const move = e => { const [x, y] = pointer(e); n.fx = x + dx; n.fy = y + dy; };
-    const up = () => {
+    // On the window, not the node: the node trails the pointer by a tick, so a fast move leaves it
+    // behind, and a pointer capture on the node does not reliably keep the events coming.
+    const move = e => { if (e.pointerId !== id) return; const [x, y] = pointer(e); n.fx = x + dx; n.fy = y + dy; };
+    const up = e => {
+      if (e.pointerId !== id) return;
+      editing = false;
       simulation.alphaTarget(0);
-      // Back as they were (pinned or free), with the layout stopped so that they stay put (a last tick
-      // would still let the collision force push apart nodes the dragged one was dropped on).
-      for (const [o, fx, fy] of held) o.fx = fx, o.fy = fy, o.vx = o.vy = 0;
-      if (locked) simulation.alpha(0).stop(), settle();
-      g.removeEventListener("pointermove", move);
-      g.removeEventListener("pointerup", up);
+      for (const [o, fx, fy] of held) o.fx = fx, o.fy = fy; // back as they were (pinned or free)
+      n.x = n.fx, n.y = n.fy; // where the pointer left it, not where the last tick put it
+      const alpha = simulation.alpha();
+      simulation.stop();
+      settle();
+      if (locked) {
+        // Locked, nothing else moves: the layout stays stopped (a last tick would still let the
+        // collision force push apart nodes the dragged one was dropped on).
+        for (const o of nodes) o.vx = o.vy = 0;
+        simulation.alpha(0);
+      } else {
+        simulation.alpha(alpha);
+        relax();
+      }
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+      removeEventListener("pointercancel", up);
     };
-    g.addEventListener("pointermove", move);
-    g.addEventListener("pointerup", up);
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+    addEventListener("pointercancel", up);
   });
-  g.addEventListener("dblclick", () => { n.fx = n.fy = null; simulation.alpha(0.3).restart(); });
+  g.addEventListener("dblclick", () => { endRelax(); n.fx = n.fy = null; simulation.alpha(0.3).restart(); }); // routed at rest
 }
 
 // Dragging a wire's interior run slides it across; the router then keeps that route (setUserRoute).
@@ -320,7 +409,7 @@ function dragRun(hit, link) {
     event.preventDefault();
     dragging = link; // stays focused while dragged
     const horizontal = Math.abs(path[k][1] - path[k + 1][1]) < 1e-3;
-    // On the window: each redraw replaces the wire's elements, which would drop a pointer capture.
+    // On the window, like a node's drag: the pointer may get ahead of the wire.
     const move = e => {
       const [x, y] = pointer(e), moved = path.map(p => p.slice());
       moveSegment(moved, k, horizontal ? y - py : x - px, router.borderSpacing());
@@ -339,17 +428,11 @@ function dragRun(hit, link) {
   });
 }
 
-// Tuning for the routing springs that move the wires' runs while the layout animates. `apply` sets the
-// router; `relayout` re-spreads the lanes (and nudges the layout so the motion shows).
+// Tuning. `apply` sets it; `relayout` routes the wires again.
 const tuning = [
-  {name: "Lane frequency", min: 1, max: 30, step: 0.5, value: 8, unit: "rad/s", apply: v => router.laneFrequency(v)},
-  {name: "Lane damping", min: 0.1, max: 3, step: 0.05, value: 1, unit: "ζ", apply: v => router.laneDamping(v)},
-  {name: "Max acceleration", min: 10, max: 1000, step: 10, value: 300, unit: "lanes/s²", apply: v => router.laneAcceleration(v)},
-  {name: "Node spring strength", min: 0, max: 20, step: 0.5, value: 4, unit: "× pull", apply: v => router.nodeSpringStrength(v)},
-  {name: "Lane spread", min: 1, max: 4, step: 0.1, value: 2, unit: "× spacing", apply: v => router.laneSpread(v), relayout: true},
-  {name: "Optimize period", min: 0, max: 3, step: 0.1, value: 1, unit: "s", apply: v => { optimizePeriod = v; }}
+  {name: "Settle time", min: 0, max: 10, step: 0.5, value: 3, unit: "s", apply: v => { relaxSeconds = v; }},
+  {name: "Lane spread", min: 1, max: 4, step: 0.1, value: 2, unit: "× spacing", apply: v => router.laneSpread(v), relayout: true}
 ];
-let optimizePeriod = 1;
 function applyTuning() {
   for (const t of tuning) t.apply(t.value);
 }
@@ -361,10 +444,7 @@ for (const t of tuning) {
     t.value = +input.value;
     show();
     t.apply(t.value);
-    if (t.relayout) {
-      router.invalidate();
-      simulation.alpha(Math.max(simulation.alpha(), 0.1)).restart();
-    }
+    if (t.relayout) settle();
   };
   label.append(t.name, input, output);
   show();
@@ -372,9 +452,10 @@ for (const t of tuning) {
 }
 document.getElementById("dark").onchange = e => document.documentElement.classList.toggle("dark", e.target.checked);
 document.getElementById("shuffle").onclick = () => start();
-document.getElementById("reheat").onclick = () => { for (const l of links) router.clearUserRoute(l); simulation.alpha(1).restart(); };
-document.getElementById("springs").onchange = e => { router.debugSprings(e.target.checked).invalidate(); routePortLinks(router, nodes, links); draw(); };
-addEventListener("resize", () => { box.extent(bounds()); router.bounds(box.extent()); simulation.alpha(0.3).restart(); });
+document.getElementById("reheat").onclick = () => { endRelax(); for (const l of links) router.clearUserRoute(l); simulation.alpha(1).restart(); };
+document.getElementById("reroute").onclick = () => { endRelax(); settle(true); };
+document.getElementById("springs").onchange = e => { router.debugSprings(e.target.checked); settle(true); };
+addEventListener("resize", () => { endRelax(); box.extent(bounds()); router.bounds(box.extent()); simulation.alpha(0.3).restart(); });
 start();
 window.__graph = () => ({nodes, links, router, simulation});
 </script>

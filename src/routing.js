@@ -6,10 +6,12 @@
 // channel it can slide in, and runs of different connections that would lie on top of each other are
 // spread into lanes at least laneSpacing apart, ordered to cross as few of their neighbors' stubs as
 // possible, then spread evenly across the channel they share (laneSpread; a U-shaped run that wraps
-// round a node stays against it). A run that was placed before keeps its place where it still may
-// (stableLanes, never further out round a node than the router put it), and runs glide to new places while the
-// graph animates (stepLanes). route() skips all of it while the obstacles and the connections' end
-// points are unchanged, so calling it on every tick is cheap.
+// round a node stays against it). A long port leg that crowds another run is split a stub out from its
+// port so the rest of it can slide too (splitLegs), and connections still crowded are searched again
+// with those spots costly, to find roomier channels (separate). A run that was placed before keeps
+// its place where it still may (stableLanes, never further out round a node than the router put it),
+// and runs glide to new places while the graph animates (stepLanes). route() skips all of it while the
+// obstacles and the connections' end points are unchanged, so calling it on every tick is cheap.
 //
 // Points are [x, y] arrays. Obstacles are {x, y, width, height} boxes (x and y at the top-left corner).
 // A connection is any object with:
@@ -114,9 +116,11 @@ export function segmentIntersectsBox(a, b, box) {
 }
 
 // One axis-aligned run of the search, from start toward a target, stopped by the first obstacle in
-// its way; its parent is the run it turned from.
-function SearchRun(obstacles, from, to, direction, parent, borderSpace) {
+// its way; its parent is the run it turned from. `costly` (optional) lists regions where running along
+// `axis` costs `weight` times the length inside on top of the length itself: crowded channels.
+function SearchRun(obstacles, from, to, direction, parent, borderSpace, costly) {
   this.borderSpace = borderSpace;
+  this.costly = costly || null;
   this.direction = direction;
   this.distToDest = INF;
   this.manhattanToDest = INF;
@@ -150,14 +154,27 @@ SearchRun.prototype = {
     return points;
   },
   updatePathLength: function() {
-    this.pathLength = distance(this.start, this.end) + (this.parent != null ? this.parent.updatePathLength() : 0);
+    this.pathLength = distance(this.start, this.end) + this.congestion() + (this.parent != null ? this.parent.updatePathLength() : 0);
     return this.pathLength;
+  },
+  // The extra cost of this run in the costly regions it runs along.
+  congestion: function() {
+    var costly = this.costly;
+    if (!costly) return 0;
+    var s = this.start, e = this.end, axis = Math.abs(s[1] - e[1]) < EPSILON ? 0 : 1, extra = 0;
+    for (var i = 0; i < costly.length; ++i) {
+      var r = costly[i];
+      if (r.axis !== axis || s[1 - axis] < r.lo || s[1 - axis] > r.hi) continue;
+      var inside = Math.min(Math.max(s[axis], e[axis]), r.a1) - Math.max(Math.min(s[axis], e[axis]), r.a0);
+      if (inside > 0) extra += r.weight * inside;
+    }
+    return extra;
   },
   createChildren: function(to) {
     var turns = isVertical(this.direction) ? ["east", "west"] : ["south", "north"];
     var made = [], reached = false;
     for (var i = 0; i < 2; ++i) {
-      var child = new SearchRun(this.obstacles, this.end, to, turns[i], this, this.borderSpace);
+      var child = new SearchRun(this.obstacles, this.end, to, turns[i], this, this.borderSpace, this.costly);
       made.push(child);
       reached = reached || child.distToDest === 0;
     }
@@ -307,6 +324,48 @@ function pathBounds(path) {
   return {x: x0, y: y0, width: x1 - x0, height: y1 - y0};
 }
 
+// How crowded the runs of `connections` are: for each pair of parallel runs of different connections
+// (not sharing a port) less than `spacing` apart, how far short of it they are times how long they run
+// side by side. `each`, when given, gets each connection's share: the pairs it is in; `hot`, when given,
+// each such pair: {axis, a0, a1 (where they run side by side), lo, hi (where they lie across), c, o}.
+function crowding(connections, spacing, each, hot) {
+  var runs = [[], []], total = 0;
+  connections.forEach(function(c) {
+    var p = c.path;
+    for (var i = 0; i + 1 < p.length; ++i) {
+      var a = p[i], b = p[i + 1], axis = Math.abs(a[1] - b[1]) < EPSILON ? 0 : Math.abs(a[0] - b[0]) < EPSILON ? 1 : -1;
+      if (axis < 0) continue;
+      runs[axis].push({c: c, pos: a[1 - axis], a0: Math.min(a[axis], b[axis]), a1: Math.max(a[axis], b[axis])});
+    }
+  });
+  runs.forEach(function(list, axis) {
+    list.sort(function(x, y) { return x.a0 - y.a0; });
+    for (var i = 0; i < list.length; ++i) {
+      for (var j = i + 1; j < list.length && list[j].a0 < list[i].a1; ++j) {
+        var r = list[i], o = list[j], gap = Math.abs(r.pos - o.pos);
+        if (r.c === o.c || gap >= spacing - EPSILON) continue;
+        var p = r.c.path, q = o.c.path;
+        if (samePoint(p[0], q[0]) || samePoint(p[p.length - 1], q[q.length - 1])) continue;
+        var w = (Math.min(r.a1, o.a1) - o.a0) * (spacing - gap);
+        total += w;
+        if (hot) hot.push({axis: axis, a0: o.a0, a1: Math.min(r.a1, o.a1), lo: Math.min(r.pos, o.pos), hi: Math.max(r.pos, o.pos), c: r.c, o: o.c});
+        if (each) {
+          each.set(r.c, (each.get(r.c) || 0) + w);
+          each.set(o.c, (each.get(o.c) || 0) + w);
+        }
+      }
+    }
+  });
+  return total;
+}
+
+// Whether two routes take the same course: the same turns, each run on the same line (to a pixel).
+function sameChannels(a, b) {
+  if (a.length !== b.length) return false;
+  for (var i = 0; i < a.length; ++i) if (Math.abs(a[i][0] - b[i][0]) > 1 || Math.abs(a[i][1] - b[i][1]) > 1) return false;
+  return true;
+}
+
 // Drops repeated points and points in line with both neighbors.
 export function tidyPath(path) {
   function same(a, b) { return Math.abs(a - b) < EPSILON; }
@@ -424,6 +483,7 @@ function Router() {
   this.lastFinal = new Map();
   this.lastRoutes = new Map();
   this.passFixed = new Set();
+  this.legs = new Map(); // connection -> {start, end}: port legs split for this separation (splitLegs)
   this.passMovable = new Set();
   this.incrementalPass = false;
   this.lastRuns = [new Map(), new Map()];
@@ -631,7 +691,7 @@ Router.prototype = {
   },
 
   // The orthogonal path from `from` to `to` around the obstacles, leaving `from` toward `direction`.
-  evaluate: function(from, to, direction) {
+  evaluate: function(from, to, direction, costly) {
     this.searches++;
     var borderSpace = this._borderSpace, obstacles = this.obstacleList;
     var origFrom = [from[0], from[1]], origTo = [to[0], to[1]];
@@ -667,7 +727,7 @@ Router.prototype = {
         }
       }
     }
-    var queue = new Heap(), root = new SearchRun(obstacles, from, to, direction, null, borderSpace);
+    var queue = new Heap(), root = new SearchRun(obstacles, from, to, direction, null, borderSpace, costly);
     queue.push(root);
     // The goal when one is reached; otherwise the run that got closest, so a crowded layout still gets
     // a path that heads the right way.
@@ -1034,12 +1094,298 @@ Router.prototype = {
   },
 
   // Centers and spreads the interior runs of already routed connections (route() calls this).
+  // Lays out the lanes (layoutLanes()); then, where runs are still crowded, searches the connections
+  // there again with those spots costly to run along (so they may take another channel), lays out the
+  // lanes again and keeps that when it is less crowded. The new routes are remembered (route memory).
   separate: function(connections) {
+    var self = this, spacing = this.laneSpacing(), memory = [new Map(this.lastRuns[0]), new Map(this.lastRuns[1])];
     connections.forEach(function(c) { tidyPath(c.path); });
-    // Vertical runs first (they only occur in detours and in east-west flows), then the horizontal
-    // ones, which then see the final x extents.
-    this.separateAxis(connections, 1);
+    var start = connections.map(function(c) { return copyPath(c.path); });
+    this.layoutLanes(connections);
+    var hot = [], spots = [];
+    crowding(connections, spacing, null, hot);
+    hot.forEach(function(h) {
+      spots.push({axis: h.axis, a0: h.a0, a1: h.a1, lo: h.lo - spacing, hi: h.hi + spacing, weight: 1});
+    });
+    var involved = new Set();
+    hot.forEach(function(h) { involved.add(h.c); involved.add(h.o); });
+    var changed = new Map();
+    connections.forEach(function(c, i) {
+      if (!involved.has(c) || self.userRoutes.has(c) || self.passFixed.has(c) || !c.from || !c.to || !c.direction) return;
+      var path = self.evaluate(c.from, c.to, c.direction, spots);
+      if (!sameChannels(path, start[i])) changed.set(c, path);
+    });
+    if (changed.size === 0) return;
+    var before = {
+      paths: connections.map(function(c) { return c.path; }), score: this.layoutScore,
+      lastRuns: this.lastRuns, laneItems: this.laneItems.slice(), lanePairs: this.lanePairs.slice()
+    };
+    this.lastRuns = memory;
+    connections.forEach(function(c, i) { c.path = changed.has(c) ? copyPath(changed.get(c)) : copyPath(start[i]); });
+    this.layoutLanes(connections);
+    if (this.layoutScore < before.score - EPSILON) {
+      if (this._routeMemory) changed.forEach(function(path, c) { if (self.lastRoutes.has(c)) self.lastRoutes.set(c, copyPath(path)); });
+      return;
+    }
+    connections.forEach(function(c, i) { c.path = before.paths[i]; });
+    this.lastRuns = before.lastRuns;
+    this.laneItems = before.laneItems;
+    this.lanePairs = before.lanePairs;
+    this.layoutScore = before.score;
+    this.buildNeighbors(0);
+    this.buildNeighbors(1);
+  },
+
+  // Separates the lanes of `connections` from their routes as they are (separate()), trying split port
+  // legs where they are crowded. Sets layoutScore: how crowded the result is, bends counted.
+  layoutLanes: function(connections) {
+    var self = this, spacing = this.laneSpacing(), borderSpace = this._borderSpace;
+    connections.forEach(function(c) { tidyPath(c.path); });
+    // What the runs remembered before (separateAxis() replaces these maps, and may empty them).
+    var paths = new Map(), lastRuns = [new Map(this.lastRuns[0]), new Map(this.lastRuns[1])], last = null;
+    connections.forEach(function(c) { paths.set(c, copyPath(c.path)); });
+    var outerFixed = this.passFixed, outerMovable = this.passMovable, outerIncremental = this.incrementalPass;
+    var snapshot = function() {
+      var each = new Map();
+      return last = {
+        paths: connections.map(function(c) { return c.path; }), each: each,
+        score: crowding(connections, spacing, each) + self.bendCost(connections),
+        lastRuns: self.lastRuns, laneItems: self.laneItems.slice(), lanePairs: self.lanePairs.slice()
+      };
+    };
+    // Plainly first.
+    this.legs = new Map();
+    this.separateAxis(connections, 1); // vertical runs first: the horizontal ones then see the final x extents
     this.separateAxis(connections, 0);
+    var plain = snapshot();
+    this.splitLegs(connections.map(function(c) { return {path: paths.get(c), connection: c}; }), null, true);
+    var candidates = new Set();
+    this.legs.forEach(function(_, c) { candidates.add(c.connection); });
+    this.legs = new Map();
+    if (candidates.size === 0) {
+      this.layoutScore = plain.score;
+      return;
+    }
+    // Then, where port legs are crowded, again with those split (splitLegs): with all of them, then with
+    // only those whose connections that left less crowded. A trial lays out only the connections near
+    // the split ones, with those near them held as they are in the plain layout and the rest left so;
+    // its lanes join the plain layout's lanes of the rest. The least crowded layout is kept (bends
+    // count against it): in a channel too narrow for all of them, freeing a leg can make it worse.
+    var reach = 8 * spacing + 2 * borderSpace;
+    var isNear = function(a, b) {
+      return a.x - reach < b.x + b.width && b.x < a.x + a.width + reach &&
+          a.y - reach < b.y + b.height && b.y < a.y + a.height + reach;
+    };
+    var bounds = new Map();
+    connections.forEach(function(c, i) {
+      var p = paths.get(c), q = plain.paths[i];
+      if (p.length === 0) return;
+      var a = pathBounds(p), b = pathBounds(q), x0 = Math.min(a.x, b.x), y0 = Math.min(a.y, b.y);
+      bounds.set(c, {x: x0, y: y0, width: Math.max(a.x + a.width, b.x + b.width) - x0, height: Math.max(a.y + a.height, b.y + b.height) - y0});
+    });
+    var trial = function(allow) {
+      var near = [], movable = new Set(), fixed = new Set(), pass = [];
+      allow.forEach(function(c) { if (bounds.has(c)) near.push(bounds.get(c)); });
+      connections.forEach(function(c) {
+        var b = bounds.get(c);
+        if (b && !outerFixed.has(c) && near.some(function(n) { return isNear(b, n); })) movable.add(c);
+      });
+      var moved = [];
+      movable.forEach(function(c) { moved.push(bounds.get(c)); });
+      connections.forEach(function(c, i) {
+        var b = bounds.get(c);
+        if (movable.has(c)) {
+          c.path = copyPath(paths.get(c));
+          pass.push(c);
+        } else {
+          c.path = plain.paths[i];
+          if (b && moved.some(function(m) { return isNear(b, m); })) {
+            c.path = copyPath(plain.paths[i]);
+            fixed.add(c);
+            pass.push(c);
+          }
+        }
+      });
+      // The movable connections start from what they remembered before; the rest from the plain layout.
+      self.lastRuns = [0, 1].map(function(axis) {
+        var m = new Map(plain.lastRuns[axis]);
+        movable.forEach(function(c) {
+          if (lastRuns[axis].has(c)) m.set(c, lastRuns[axis].get(c));
+          else m.delete(c);
+        });
+        return m;
+      });
+      self.passMovable = movable;
+      self.passFixed = fixed;
+      self.incrementalPass = true;
+      self.splitLegs(pass, allow);
+      self.separateAxis(pass, 1);
+      self.separateAxis(pass, 0);
+      self.mergeLegs();
+      self.passMovable = outerMovable;
+      self.passFixed = outerFixed;
+      self.incrementalPass = outerIncremental;
+      // Lanes: the trial's for the movable connections, the plain layout's for the rest.
+      for (var axis = 0; axis < 2; ++axis) {
+        var lanes = [], index = new Map(), kept = function(list, own) {
+          list.forEach(function(lane, k) {
+            var mine = lane.owners.some(function(c) { return movable.has(c); });
+            if (own ? mine : !mine) return; // the plain layout's lanes of the rest, the trial's of the movable
+            index.set((own ? "p" : "t") + k, lanes.length);
+            lanes.push(lane);
+          });
+        };
+        var trialLanes = self.laneItems[axis], trialPairs = self.lanePairs[axis];
+        kept(plain.laneItems[axis], true);
+        kept(trialLanes, false);
+        var pairs = [];
+        var add = function(p, prefix) {
+          var a = index.get(prefix + p[0]), b = index.get(prefix + p[1]);
+          if (a != null && b != null) pairs.push([a, b]);
+        };
+        plain.lanePairs[axis].forEach(function(p) { add(p, "p"); });
+        trialPairs.forEach(function(p) { add(p, "t"); });
+        self.laneItems[axis] = lanes;
+        self.lanePairs[axis] = pairs;
+      }
+      return snapshot();
+    };
+    var all = trial(candidates), best = all.score < plain.score - EPSILON ? all : plain, chosen = new Set();
+    candidates.forEach(function(c) { if ((all.each.get(c) || 0) < (plain.each.get(c) || 0) - EPSILON) chosen.add(c); });
+    if (chosen.size > 0 && chosen.size < candidates.size) {
+      var some = trial(chosen);
+      if (some.score < best.score - EPSILON) best = some;
+    }
+    if (best !== last) {
+      connections.forEach(function(c, i) { c.path = best.paths[i]; });
+      this.lastRuns = best.lastRuns;
+      this.laneItems = best.laneItems;
+      this.lanePairs = best.lanePairs;
+    }
+    this.layoutScore = best.score;
+    this.buildNeighbors(0);
+    this.buildNeighbors(1);
+  },
+
+  // What the bends of `connections` cost against crowding (crowding()): a quarter of a lane spacing
+  // squared each, as much as two runs half a lane apart for half a lane along. A split leg adds two.
+  bendCost: function(connections) {
+    var spacing = this.laneSpacing(), bends = 0;
+    connections.forEach(function(c) { bends += Math.max(c.path.length - 2, 0); });
+    return 0.25 * bends * spacing * spacing;
+  },
+
+  // A port's leg, the first or last run of a path, lies on the port's line and so cannot slide. Where a
+  // long one runs less than a lane from another connection's run, it is split a stub out from the port:
+  // the stub stays, and past it a jog (two equal points, so no length yet) lets the rest of the leg
+  // slide like any interior run. mergeLegs() takes the jogs out again where they were not used. Only
+  // the connections in `allow`, when given, are split; a `dryRun` only finds them (this.legs).
+  splitLegs: function(connections, allow, dryRun) {
+    var self = this, spacing = this.laneSpacing(), stub = this._borderSpace;
+    var near = spacing - EPSILON, minLength = 2 * stub + spacing; // a jog costs two bends: only for less than a lane
+    this.legs = new Map();
+    var segments = [[], []]; // by axis: runs along x (0) and along y (1)
+    connections.forEach(function(c) {
+      var p = c.path;
+      for (var i = 0; i + 1 < p.length; ++i) {
+        var a = p[i], b = p[i + 1], axis = Math.abs(a[1] - b[1]) < EPSILON ? 0 : Math.abs(a[0] - b[0]) < EPSILON ? 1 : -1;
+        if (axis < 0) continue;
+        segments[axis].push({c: c, pos: a[1 - axis], a0: Math.min(a[axis], b[axis]), a1: Math.max(a[axis], b[axis])});
+      }
+    });
+    // Sorted across, so only the runs within reach across are looked at.
+    segments.forEach(function(list) { list.sort(function(x, y) { return x.pos - y.pos; }); });
+    var crowded = function(c, axis, pos, a0, a1, port) {
+      var list = segments[axis], lo = 0, hi = list.length;
+      while (lo < hi) { // the first run at or past pos - near
+        var mid = (lo + hi) >> 1;
+        if (list[mid].pos <= pos - near) lo = mid + 1;
+        else hi = mid;
+      }
+      for (var k = lo; k < list.length && list[k].pos < pos + near; ++k) {
+        var o = list[k];
+        if (o.c === c || Math.min(a1, o.a1) - Math.max(a0, o.a0) <= spacing) continue;
+        var q = o.c.path; // a connection from (or to) the same port may share the leg as a trunk
+        if (!(samePoint(q[0], port) || samePoint(q[q.length - 1], port))) return true;
+      }
+      return false;
+    };
+    connections.forEach(function(c) {
+      var p = c.path, n = p.length;
+      if (n < 3 || self.userRoutes.has(c) || self.passFixed.has(c) || (allow && !allow.has(c))) return;
+      var leg = function(i, port, corner) {
+        var axis = Math.abs(port[0] - corner[0]) < EPSILON ? 1 : Math.abs(port[1] - corner[1]) < EPSILON ? 0 : -1;
+        if (axis < 0) return null;
+        var length = Math.abs(corner[axis] - port[axis]);
+        if (length < minLength) return null;
+        var sign = corner[axis] > port[axis] ? 1 : -1, cut = port[axis] + sign * stub;
+        var a0 = Math.min(cut, corner[axis]), a1 = Math.max(cut, corner[axis]);
+        if (!crowded(c, axis, port[1 - axis], a0, a1, port)) return null;
+        var q = port.slice();
+        q[axis] = cut;
+        return q;
+      };
+      var end = leg(n - 2, p[n - 1], p[n - 2]), start = leg(0, p[0], p[1]);
+      if (end && !dryRun) p.splice(n - 1, 0, end, end.slice());
+      if (start && !dryRun) p.splice(1, 0, start, start.slice());
+      if (start || end) self.legs.set(c, {start: !!start, end: !!end});
+    });
+  },
+
+  // Takes out the jogs splitLegs() made that no slide used, and keeps the lanes' and the run memory's
+  // path indices in step.
+  mergeLegs: function() {
+    var self = this;
+    if (this.legs.size === 0) return;
+    // The lanes with runs of each split connection, found once.
+    var lanesOf = [new Map(), new Map()];
+    for (var ax = 0; ax < 2; ++ax) {
+      (this.laneItems[ax] || []).forEach(function(lane) {
+        lane.runs.forEach(function(r) {
+          if (!self.legs.has(r[0])) return;
+          var list = lanesOf[ax].get(r[0]);
+          if (!list) lanesOf[ax].set(r[0], list = []);
+          if (list.indexOf(lane) < 0) list.push(lane);
+        });
+      });
+    }
+    this.legs.forEach(function(_, c) {
+      var old = copyPath(c.path);
+      tidyPath(c.path);
+      if (c.path.length === old.length) return;
+      var p = c.path, n = p.length;
+      var remap = function(index) {
+        var a = old[index], b = old[index + 1], m = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
+        var axis = Math.abs(a[1] - b[1]) < EPSILON ? 0 : 1;
+        for (var j = 0; j + 1 < n; ++j) {
+          var u = p[j], v = p[j + 1];
+          if (Math.abs(u[1 - axis] - m[1 - axis]) > EPSILON || Math.abs(v[1 - axis] - m[1 - axis]) > EPSILON) continue;
+          if (m[axis] >= Math.min(u[axis], v[axis]) - EPSILON && m[axis] <= Math.max(u[axis], v[axis]) + EPSILON) return j;
+        }
+        return -1;
+      };
+      for (var axis = 0; axis < 2; ++axis) {
+        (lanesOf[axis].get(c) || []).forEach(function(lane) {
+          var kept = [];
+          lane.runs.forEach(function(r) {
+            if (r[0] !== c) return kept.push(r);
+            var j = remap(r[1]);
+            // A leg that went back onto its port's line is its port's leg again: it no longer moves.
+            if (j <= 0 || j + 2 >= n) {
+              lane.fixed = true;
+              lane.velocity = 0;
+              lane.hardLo = lane.hardHi = lane.target = lane.shown;
+              return;
+            }
+            kept.push([c, j]);
+          });
+          lane.runs = kept;
+        });
+        var list = self.lastRuns[axis].get(c);
+        if (list) list.forEach(function(m) { var j = remap(m.index); if (j >= 0) m.index = j; });
+      }
+    });
+    this.legs = new Map();
   },
 
   // The run memory of `connection` along `axis` that the run over [a0, a1] at path index `index`, across
@@ -1348,10 +1694,16 @@ Router.prototype = {
           }
         };
         var farA = p[i - 1][across], farB = p[i + 2][across];
-        limitBy(farA, i - 1 === 0 ? portStub : innerStub, i - 1 === 0 ? hardPortStub : hardInnerStub);
-        limitBy(farB, i + 2 === n - 1 ? portStub : innerStub, i + 2 === n - 1 ? hardPortStub : hardInnerStub);
-        r.stubs = [[a[along], farA > r.pos ? 1 : -1], [b[along], farB > r.pos ? 1 : -1]];
-        var zShape = (farA < r.pos) !== (farB < r.pos);
+        // The rest of a split port leg (splitLegs): its jog has no length yet, so that side does not
+        // limit it, and it would rather stay on its port's line.
+        var legs = self.legs.get(c), legStart = !!legs && legs.start && i === 2, legEnd = !!legs && legs.end && i + 4 === n;
+        if (!legStart) limitBy(farA, i - 1 === 0 ? portStub : innerStub, i - 1 === 0 ? hardPortStub : hardInnerStub);
+        if (!legEnd) limitBy(farB, i + 2 === n - 1 ? portStub : innerStub, i + 2 === n - 1 ? hardPortStub : hardInnerStub);
+        r.stubs = [[a[along], legStart ? 0 : farA > r.pos ? 1 : -1], [b[along], legEnd ? 0 : farB > r.pos ? 1 : -1]];
+        r.legStart = legStart;
+        r.legEnd = legEnd;
+        var leg = legStart || legEnd;
+        var zShape = leg || (farA < r.pos) !== (farB < r.pos);
         r.uShape = !zShape;
         // The obstacles beside the run. The clearance applies across only.
         for (var o = 0; o < obstacles.length; ++o) {
@@ -1382,7 +1734,7 @@ Router.prototype = {
         r.hi = hi;
         // A Z-shaped elbow sits best in the middle of its channel; a U-shaped one where the router put
         // it. But a run that was already placed stays where it was, or as close as it now may.
-        r.desired = zShape ? 0.5 * (lo + hi) : r.pos;
+        r.desired = zShape && !leg ? 0.5 * (lo + hi) : r.pos;
         if (self._stableLanes) {
           r.previous = self.previousPosition(c, axis, r.a0, r.a1, r.index, r.pos);
           var pk = self.previousRun(c, axis, r.a0, r.a1, r.index, r.pos);
@@ -1397,7 +1749,9 @@ Router.prototype = {
             r.desired = clamp(remembered, lo, hi);
           }
         }
-        if (self.userRoutes.has(c) || self.passFixed.has(c)) { // it stays: others keep clear of it
+        // The jog of a split port leg stays a stub out from its port; the run past it is what slides.
+        var jog = !!legs && ((legs.start && i === 1) || (legs.end && i + 3 === n));
+        if (jog || self.userRoutes.has(c) || self.passFixed.has(c)) { // it stays: others keep clear of it
           r.fixed = true;
           r.lo = r.hi = r.hardLo = r.hardHi = r.desired = r.pos;
         }
@@ -1435,21 +1789,36 @@ Router.prototype = {
     }
 
     // Runs next to a shared source (or destination) port, on the same line, form one item: they share a
-    // trunk.
-    var nr = runs.length, parent = iota(nr);
+    // trunk. Every run of an item shares one port: a run next to both its ports (the middle of a plain
+    // elbow) joins one trunk or the other, so that runs of connections that share no port are not
+    // chained into one item (and drawn on top of each other).
+    var nr = runs.length, parent = iota(nr), common = new Array(nr);
     var keyOf = function(p) { return lround(p[0] * 2) + "," + lround(p[1] * 2); };
     var bySource = new Map(), byDestination = new Map();
     var join = function(map, key, i) {
       var atPort = map.get(key);
       if (!atPort) map.set(key, atPort = []);
-      atPort.forEach(function(other) { if (Math.abs(runs[other].pos - runs[i].pos) < 0.5) unite(parent, i, other); });
+      atPort.forEach(function(other) {
+        if (Math.abs(runs[other].pos - runs[i].pos) >= 0.5) return;
+        var a = find(parent, i), b = find(parent, other);
+        if (a === b || common[a].indexOf(key) < 0 || common[b].indexOf(key) < 0) return;
+        var shared = common[a].filter(function(k) { return common[b].indexOf(k) >= 0; });
+        unite(parent, a, b);
+        common[find(parent, a)] = shared;
+      });
       atPort.push(i);
     };
     for (i = 0; i < nr; ++i) {
       var rp = runs[i].connection.path;
+      common[i] = [];
       if (runs[i].fixed) continue;
-      if (runs[i].index === 1) join(bySource, keyOf(rp[0]), i);
-      if (runs[i].index + 3 === rp.length) join(byDestination, keyOf(rp[rp.length - 1]), i);
+      // Kept apart: a source and a destination at the same point are not one port.
+      if (runs[i].index === 1 || runs[i].legStart) common[i].push("s" + keyOf(rp[0]));
+      if (runs[i].index + 3 === rp.length || runs[i].legEnd) common[i].push("d" + keyOf(rp[rp.length - 1]));
+    }
+    for (i = 0; i < nr; ++i) {
+      if (runs[i].fixed) continue;
+      common[i].forEach(function(key) { join(key[0] === "s" ? bySource : byDestination, key, i); });
     }
     var items = [], itemOf = new Array(nr).fill(-1);
     for (i = 0; i < nr; ++i) {
@@ -1475,8 +1844,11 @@ Router.prototype = {
       item.previous += r.fixed ? r.pos : r.previous;
       item.previousShown += r.fixed ? r.pos : r.previousShown;
       item.hasPrevious = item.hasPrevious && (r.fixed || !isNaN(r.previous));
+      // The ports the item's runs share (a fixed run: its connection's), which runs of other items at
+      // the same ports may share a line with.
       var cp = r.connection.path;
-      item.ends.push(keyOf(cp[0]), keyOf(cp[cp.length - 1]));
+      if (r.fixed) item.ends.push("s" + keyOf(cp[0]), "d" + keyOf(cp[cp.length - 1]));
+      else common[root].forEach(function(key) { if (item.ends.indexOf(key) < 0) item.ends.push(key); });
     }
     items.forEach(function(item) {
       var m = item.runs.length;
@@ -1596,6 +1968,48 @@ Router.prototype = {
         return iFirst ? [i, j] : [j, i];
       });
     };
+    // How far `order` (items, smaller across first) overshoots the hard limits when each item of the
+    // `pairs` comes at least a lane after those before it: each item as low as it may go, after its
+    // predecessors. `worst` is the first item that overshoots, `tight` the predecessor that pushed it.
+    var overshoot = function(order, pairs) {
+      var rank = new Array(ni), before = new Array(ni), y = new Array(ni), over = 0, worst = -1, tight = -1;
+      order.forEach(function(k, r) { rank[k] = r; });
+      pairs.forEach(function(p) {
+        var first = rank[p[0]] < rank[p[1]] ? p[0] : p[1], second = first === p[0] ? p[1] : p[0];
+        (before[second] || (before[second] = [])).push(first);
+      });
+      order.forEach(function(k) {
+        var v = items[k].hardLo, from = -1;
+        (before[k] || []).forEach(function(j) { if (y[j] + spacing > v) v = y[j] + spacing, from = j; });
+        y[k] = v;
+        var o = v - items[k].hardHi;
+        if (o > 1e-3) {
+          over += o;
+          if (worst < 0) worst = k, tight = from;
+        }
+      });
+      return {over: over, worst: worst, tight: tight};
+    };
+    // The order the crossings prefer can be one no placement fits: say two runs both before a fixed
+    // stub when only one of them has room on that side. Then the run that pushed the first one past
+    // its limit moves to just after it (or that one to just before it), while that lessens the
+    // overshoot.
+    var repairOrder = function(order, pairs) {
+      var current = overshoot(order, pairs);
+      for (var step = 0; step < 4 * ni && current.over > 1e-3 && current.tight >= 0; ++step) {
+        var worst = current.worst, tight = current.tight, best = null, bestOrder = null;
+        [[tight, worst, 1], [worst, tight, 0]].forEach(function(move) {
+          var next = order.filter(function(k) { return k !== move[0]; });
+          next.splice(next.indexOf(move[1]) + move[2], 0, move[0]);
+          var e = overshoot(next, pairs);
+          if (!best || e.over < best.over) best = e, bestOrder = next;
+        });
+        if (best.over >= current.over - 1e-3) break;
+        order = bestOrder;
+        current = best;
+      }
+      return order;
+    };
     for (var outer = 0; outer < 8; ++outer) {
       var added = false;
       candidates.forEach(function(c) {
@@ -1617,9 +2031,9 @@ Router.prototype = {
         score[p[0]] += sign(vote);
         score[p[1]] -= sign(vote);
       });
-      var order = iota(ni).sort(function(a, b) {
+      var order = repairOrder(iota(ni).sort(function(a, b) {
         return score[b] - score[a] || items[a].desired - items[b].desired || items[a].pos - items[b].pos || a - b;
-      });
+      }), pairs);
       var rank = new Array(ni);
       for (k = 0; k < ni; ++k) rank[order[k]] = k;
       constraints = pairs.map(function(p) { return rank[p[0]] < rank[p[1]] ? [p[0], p[1]] : [p[1], p[0]]; });
@@ -1711,7 +2125,8 @@ Router.prototype = {
     // the steps since, stepLanes()) when they move over time; otherwise they go straight there.
     var lanes = items.map(function(item) {
       var lane = {runs: [], memory: [], target: item.y, shown: item.y, velocity: 0, hardLo: item.hardLo, hardHi: item.hardHi,
-        a0: item.a0, a1: item.a1, nearRuns: null, nearNodes: null, fixed: item.fixed};
+        a0: item.a0, a1: item.a1, nearRuns: null, nearNodes: null, fixed: item.fixed,
+        owners: item.runs.map(function(ri) { return runs[ri].connection; })}; // fixed runs' too
       if (item.fixed || !self._laneMotion) return lane;
       var shown = 0, velocity = 0, all = true;
       for (var q = 0; q < item.runs.length; ++q) {

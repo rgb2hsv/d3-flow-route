@@ -45,18 +45,14 @@ const simulation = forceSimulation(nodes)
     .force("buoyancy", forceBuoyancy())
     .force("box", box); // last
 
-simulation.on("tick", () => {
-  router.laneMotion(true).optimizePeriod(1);
+// Route when the graph changes (here, when the layout comes to rest, and in a drag's end handler),
+// not on every tick; while nodes move, draw the wires however suits (the example draws placeholders).
+// The router remembers its last routing: only the wires near what moved are routed and laid out again.
+function reroute() {
   routePortLinks(router, nodes, links); // sets each link.path: [[x, y], …]
-  router.stepLanes(secondsSinceLastTick, links);
   draw();
-});
-
-simulation.on("end", () => {
-  router.laneMotion(false).optimizePeriod(0).invalidate();
-  routePortLinks(router, nodes, links);
-  draw();
-});
+}
+simulation.on("tick", draw).on("end", reroute);
 ```
 
 Draw each link as a polyline through *link*.path.
@@ -96,17 +92,20 @@ For **forceSimulation**, **forceLink**, **forceManyBody**, **forceCollide**, **f
 **Routing**
 
 * Each route is found with an A* search over horizontal and vertical runs, preferring fewer bends.
+* *router*.evaluate(*from*, *to*, *direction*[, *costly*]) searches one route. *costly* lists regions, {axis, a0, a1, lo, hi, weight}, where a run along *axis* (0: x, 1: y) lying across between *lo* and *hi* costs *weight* times its length between *a0* and *a1* on top of its length, so the search prefers another channel.
 * *router*.route(*connections*) returns false, and leaves the paths as they are, when nothing it depends on has changed.
 * *router*.routeMemory(*memory*) keeps each route's bends while they still fit, so routes don't flip as nodes move (on by default).
 * *router*.shortcutPeriod(*seconds*) sets how often a remembered route with more than two bends is searched again (default 1, and after *router*.invalidate()). The new route replaces it when it is shorter by more than two border spacings, so detours the layout no longer needs don't linger. Infinity turns this off.
 * *router*.optimizePeriod(*seconds*) re-optimizes routes at most this often while the layout moves (default 0: every route).
-* *router*.invalidate() makes the next route() recompute everything.
+* *router*.invalidate() makes the next route() recompute everything. Without it, route() searches again only the connections whose ports moved or that a moved obstacle comes near, and lays out again only the lanes near them, so routing after one node moves is cheap and the wires far from it stay as they were.
 
 **Lanes**
 
-* *router*.separateLanes(*separate*) turns lane separation on or off (on by default). Runs are centered in their channels, runs of different connections are spread into lanes, and connections from one port share a trunk.
+* *router*.separateLanes(*separate*) turns lane separation on or off (on by default). Runs are centered in their channels, runs of different connections are spread into lanes, and connections from one port share a trunk (runs of connections that share no port never do).
 * *router*.laneSpacing(*spacing*) sets the minimum gap between lanes (default: the border spacing).
 * *router*.laneSpread(*factor*) spreads runs that share a channel evenly, up to this many lane spacings apart (default 2). A U-shaped run that wraps around a node stays against it.
+* Runs along x and runs along y are spread alike. A port's leg (a path's first or last run) lies on its port's line; where a long one runs less than a lane spacing from another connection's run, it is split a border spacing out from the port, and the rest of it slides into a lane like any other run, leaving a short jog by the port. The router tries the layout without splits, with every crowded leg split, and with only the legs whose connections came out less crowded (each trial lays out only the connections near the split legs), and keeps the least crowded of these. Bends count against a layout, a quarter of a lane spacing squared each, so a split that barely helps is not worth its two bends.
+* Where runs are still less than a lane spacing apart, the connections there are searched again with those spots costly to run along (see *router*.evaluate), so a wire may take a roomier channel, and the lanes are laid out again. The new layout is kept, and its routes remembered, only when it is less crowded.
 * *router*.stableLanes(*stable*) keeps a run where it was while it still may (on by default), but never farther out around a node than the router placed it.
 
 **Lane motion**
