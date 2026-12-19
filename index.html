@@ -348,29 +348,44 @@ simulation.on("tick", draw).on("end", reroute);</code></pre>
 <p>Each pair votes for the order in which fewer of the two runs' stubs cross the other run; if both were placed before, they vote to keep the order they had, since swapping lanes is a visible jump. A Copeland count over the votes turns them into one consistent order. If that order cannot fit (say, two runs both wanting to pass the same side of a fixed stub, with room for only one), a repair step moves the run that pushed another past its limit to just after it, while that lessens the overshoot; failing that, the runs are assigned to lanes by interval coloring.</p>
 
 <h3 id="placement">5. Placing lanes exactly</h3>
-<p>With an order fixed, placing the lanes is a small quadratic program, one per axis. With <span class="math"><i>y<sub>i</sub></i></span> each run's place across and <span class="math"><i>d<sub>i</sub></i></span> its desired place:</p>
-<p class="math" style="margin-left:2em">minimize &nbsp;Σ<sub><i>i</i></sub> (<i>y<sub>i</sub></i> − <i>d<sub>i</sub></i>)²<br>
-subject to &nbsp;<i>y<sub>j</sub></i> − <i>y<sub>i</sub></i> ≥ laneSpacing &nbsp;for each ordered conflicting pair (<i>i</i>, <i>j</i>),<br>
-and &nbsp;lo<sub><i>i</i></sub> ≤ <i>y<sub>i</sub></i> ≤ hi<sub><i>i</i></sub> &nbsp;(the hard limits).</p>
-<p>The router solves it exactly with <strong>VPSC</strong>, the <em>variable placement with separation constraints</em> algorithm of Dwyer, Marriott and Stuckey, also used for node overlap removal and by libavoid. Runs held together by tight constraints form <em>blocks</em> that move as one, each to the weighted mean of its members' desired places. Blocks merge across violated constraints until none is violated; then any block holding a part that would rather move away (a negative Lagrange multiplier on one of its constraints) is split there, and the merging repeats, until no block wants to split. The answer is the true optimum, not an approximation.</p>
+<p>With an order fixed, placing the lanes is a small quadratic program, one per axis. With <span class="math"><i>y<sub>i</sub></i></span> each run's place across, <span class="math"><i>d<sub>i</sub></i></span> its desired place (inside its soft limits), and [<i>lo<sub>i</sub></i>, <i>hi<sub>i</sub></i>] its hard limits:</p>
+<p class="math" style="margin-left:2em">minimize &nbsp;Σ<sub><i>i</i></sub> (<i>y<sub>i</sub></i> − <i>d<sub>i</sub></i>)² + <i>W</i> Σ<sub><i>i</i></sub> [ (<i>lo<sub>i</sub></i> − <i>y<sub>i</sub></i>)<sub>+</sub>² + (<i>y<sub>i</sub></i> − <i>hi<sub>i</sub></i>)<sub>+</sub>² ]<br>
+subject to &nbsp;<i>y<sub>j</sub></i> − <i>y<sub>i</sub></i> ≥ laneSpacing &nbsp;for each ordered conflicting pair (<i>i</i>, <i>j</i>),</p>
+<p>where (<i>x</i>)<sub>+</sub> is <i>x</i> when positive and 0 otherwise, and <i>W</i> = 10<sup>6</sup>. The limits are not constraints but very heavy weights: each limit is a variable of its own, desired at the limit with weight <i>W</i> and joined to its run by a constraint of gap 0. Where there is room, a run never crosses its limits; where the lane spacing and the limits cannot both be kept, the lane spacing wins and the limits give way, rather than the problem having no answer. Each run is then clamped to its hard limits.</p>
+<p>The router solves it exactly with <strong>VPSC</strong>, the <em>variable placement with separation constraints</em> algorithm of Dwyer, Marriott and Stuckey, also used for node overlap removal and by libavoid. Runs held together by tight constraints form <em>blocks</em> that move as one, each to the weighted mean of its members' desired places. Blocks merge across violated constraints until none is violated; then each block holding a part that would rather move away (a negative Lagrange multiplier on one of its constraints) is split there, and the merging repeats, until no block wants to split. A limit's heavy variable joins a block like any other, so a block that reaches a limit is held there as one.</p>
 <figure>
-<svg viewBox="0 0 760 170" role="img" aria-label="VPSC blocks">
-  <text class="dg-muted" x="20" y="20">desired places</text>
-  <line x1="20" y1="40" x2="740" y2="40" stroke="var(--rule)"/>
-  <g fill="var(--muted)"><circle cx="300" cy="40" r="5"/><circle cx="312" cy="40" r="5"/><circle cx="324" cy="40" r="5"/><circle cx="560" cy="40" r="5"/></g>
-  <text class="dg-muted" x="20" y="88">after VPSC</text>
-  <line x1="20" y1="110" x2="740" y2="110" stroke="var(--rule)"/>
-  <rect x="256" y="96" width="136" height="28" rx="14" fill="var(--accent-soft)" stroke="var(--accent)"/>
-  <g fill="var(--accent)"><circle cx="272" cy="110" r="5"/><circle cx="324" cy="110" r="5"/><circle cx="376" cy="110" r="5"/></g>
-  <circle cx="560" cy="110" r="5" fill="var(--good)"/>
-  <text class="dg-text" x="270" y="150">one block: centered on its members' wishes,</text>
-  <text class="dg-text" x="270" y="166">each a lane apart</text>
-  <text class="dg-muted" x="580" y="114">free: stays put</text>
+<svg viewBox="0 0 760 190" role="img" aria-label="VPSC blocks, free and at a limit">
+  <text class="dg-text" x="20" y="16" font-weight="600">a free block</text>
+  <text class="dg-text" x="400" y="16" font-weight="600">a block at a limit</text>
+  <text class="dg-muted" x="20" y="36">desired places</text>
+  <line x1="20" y1="54" x2="360" y2="54" stroke="var(--rule)"/>
+  <g fill="var(--muted)"><circle cx="150" cy="54" r="5"/><circle cx="162" cy="54" r="5"/><circle cx="174" cy="54" r="5"/><circle cx="300" cy="54" r="5"/></g>
+  <text class="dg-muted" x="20" y="100">after VPSC</text>
+  <line x1="20" y1="120" x2="360" y2="120" stroke="var(--rule)"/>
+  <rect x="96" y="106" width="132" height="28" rx="14" fill="var(--accent-soft)" stroke="var(--accent)"/>
+  <g fill="var(--accent)"><circle cx="110" cy="120" r="5"/><circle cx="162" cy="120" r="5"/><circle cx="214" cy="120" r="5"/></g>
+  <circle cx="300" cy="120" r="5" fill="var(--good)"/>
+  <text class="dg-muted" x="300" y="148" text-anchor="middle">free: stays put</text>
+  <text class="dg-text" x="20" y="166">centered on its members' wishes,</text>
+  <text class="dg-text" x="20" y="182">each a lane apart</text>
+  <line x1="400" y1="40" x2="400" y2="140" stroke="var(--rule)"/>
+  <rect x="402" y="40" width="20" height="100" fill="var(--node)" opacity="0.8"/>
+  <line x1="436" y1="40" x2="436" y2="140" stroke="var(--warn)" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text class="dg-muted" x="442" y="36">lo, a hard limit</text>
+  <line x1="440" y1="54" x2="740" y2="54" stroke="var(--rule)"/>
+  <g fill="var(--muted)"><circle cx="446" cy="54" r="5"/><circle cx="458" cy="54" r="5"/><circle cx="470" cy="54" r="5"/></g>
+  <line x1="440" y1="120" x2="740" y2="120" stroke="var(--rule)"/>
+  <rect x="426" y="108" width="124" height="24" rx="12" fill="var(--accent-soft)" stroke="var(--accent)"/>
+  <g fill="var(--accent)"><circle cx="436" cy="120" r="5"/><circle cx="488" cy="120" r="5"/><circle cx="540" cy="120" r="5"/></g>
+  <text class="dg-text" x="580" y="116">the limit holds the block:</text>
+  <text class="dg-text" x="580" y="132">it shifts as one, off the node</text>
+  <text class="dg-muted" x="440" y="182">with no room at all, the limit gives way instead</text>
 </svg>
-<figcaption>Three runs that want nearly the same place form a block and center on their wishes; a run with room stays where it wants to be.</figcaption>
+<figcaption>Left: three runs that want nearly the same place form a block and center on their wishes; a run with room stays where it wants to be. Right: centered, the same block would cross a hard limit, whose heavy weight holds it; the block shifts as one until its first run lies on the limit.</figcaption>
 </figure>
-<p>Two details keep it fast. Runs that never move, such as port stubs and the wires outside an incremental reroute, are not variables: a gap to one is only a limit on the run beside it, so the problem breaks into many small independent groups. And each run's limits come from looking up only the nodes in its range, from the nodes sorted along each axis.</p>
-<p>Where a channel is too narrow for its lanes, the solver keeps the lane spacing and lets the limits give way; the hard limits are then applied, so a run never enters a node. That leaves the lanes in the middle a lane apart and those at the edges stacked against the walls, until the nudge of stage 8 shares the room out evenly.</p>
+<p>Placement runs in rounds, since which runs conflict depends on where they end up. The candidates are found once, by a sweep along the axis: pairs of runs that share no port and are not both fixed, that overlap along the axis (or end within one and a half lane spacings of each other), and whose hard limits come within reach across. Every run starts at its desired place, and a candidate pair becomes a <em>conflict</em> when its two runs lie closer than a lane spacing. Each round orders the conflicts (stage 4) and places the lanes; spreading them apart can bring new pairs closer than a lane, so the rounds repeat, up to eight, until no new conflict appears. The set of conflicts only grows, so the rounds settle. If the order the crossings prefer pushes a run more than a hundredth of a pixel past its hard limits, the router falls back to the order by interval coloring (stage 4) and places the lanes again.</p>
+<p>Two details keep it fast. Runs that never move, such as port stubs and the wires outside an incremental reroute, are not variables: a gap to one only tightens the limit of the run beside it, so the problem breaks into many small independent groups, each solved on its own; a run alone in its group just goes to its desired place, clamped to its limits. And each run's limits come from looking up only the nodes in its range, from the nodes sorted along each axis.</p>
+<p>Where a channel is too narrow for its lanes, the lane spacing wins over the limits in the solver, and the clamp to the hard limits afterward keeps every run out of the nodes. That leaves the lanes in the middle a lane apart and those at the edges stacked against the walls, until the nudge of stage 8 shares the room out evenly.</p>
 
 <h3 id="legs">6. Splitting port legs</h3>
 <p>A path's first and last runs (its <em>legs</em>) lie on their ports' lines and cannot slide. A long leg that runs alongside another wire, closer than a lane, would stay crowded. So the router can <em>split</em> it a border spacing out from the port: a short jog by the port, and the rest of the leg becomes an interior run that slides into a lane like any other.</p>
