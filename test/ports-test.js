@@ -42,6 +42,24 @@ it("forceBuoyancy floats sources, sinks sinks and leaves the rest", () => {
   assert(Math.abs(source.vx) < 1e-9);
 });
 
+it("forceBuoyancy balances the sources' lift against the sinks' pull by default", () => {
+  const sources = [node(0, 0, 0, 1), node(0, 0, 0, 2), node(0, 0, 0, 1)], sink = node(0, 0, 1, 0), set = {...node(0, 0, 0, 1), buoyancy: -1};
+  forceSimulation([...sources, sink, set]).force("buoyancy", forceBuoyancy()).stop().tick();
+  const lift = sources.reduce((sum, n) => sum + n.vy, 0);
+  assert(Math.abs(lift + sink.vy) < 1e-9, `lift ${lift}, pull ${sink.vy}`);
+  for (const n of sources) assert(Math.abs(n.vy - sources[0].vy) < 1e-9 && n.vy < 0);
+  // Four counted nodes keep an average pull of 1 each: the sink pulls 2, each source lifts 2/3.
+  assert(Math.abs(sink.vy - 2 * Math.abs(set.vy)) < 1e-9, `${sink.vy} vs ${set.vy}`);
+  // Rightward nodes are balanced among themselves, apart from those flowing down.
+  const right = rightward(0, 0, 1, 0), down = [node(0, 0, 0, 1), node(0, 0, 1, 0)];
+  forceSimulation([right, ...down]).force("buoyancy", forceBuoyancy()).stop().tick();
+  assert(right.vx > 0 && Math.abs(down[0].vy + down[1].vy) < 1e-9 && Math.abs(Math.abs(right.vx) - Math.abs(down[1].vy)) < 1e-9);
+  // Unbalanced, every source and sink pulls the same.
+  const a = [node(0, 0, 0, 1), node(0, 0, 0, 1), node(0, 0, 1, 0)];
+  forceSimulation(a).force("buoyancy", forceBuoyancy().balanced(false)).stop().tick();
+  assert(Math.abs(a[0].vy + a[2].vy) < 1e-9);
+});
+
 it("forceBox keeps the nodes' rectangles inside the box", () => {
   const nodes = [node(-500, 0, 0, 1), node(500, 900, 1, 0), node(50, 50, 1, 1)];
   forceSimulation(nodes)
