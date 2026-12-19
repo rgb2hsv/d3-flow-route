@@ -6,10 +6,17 @@
     --source: #f4d6d6; --source-stroke: #b85454; --sink: #d6ecd8; --sink-stroke: #5a9460; }
   :root.dark { color-scheme: dark; --bg: #1d1f21; --fg: #e6e6e6; --node: #3a3a3a; --node-stroke: #9a9a9a; --edge: #9fb0c2; --muted: #777; --focus: #5aa2ff; --port-in: #c8c8c8; --port-out: #c8c8c8;
     --source: #4f2c2c; --source-stroke: #d98080; --sink: #2f4a33; --sink-stroke: #7fbf86; }
-  body { margin: 0; font: 13px system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  body { margin: 0; font: 13px system-ui, sans-serif; background: var(--bg); color: var(--fg); display: flex; flex-direction: column; height: 100vh; }
   header { display: flex; gap: 16px; align-items: center; padding: 8px 12px; flex-wrap: wrap; }
   header label { display: flex; gap: 6px; align-items: center; }
-  svg { display: block; width: 100%; user-select: none; height: calc(100vh - 110px); }
+  #svg { display: block; width: 100%; user-select: none; flex: 1 1 0; min-height: 0; } /* the rest of the page */
+  #info { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+  #info:hover, #info:focus-visible { color: var(--fg); background: rgb(127 127 127 / 0.15); }
+  #info svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  #help { inset: auto; top: 44px; left: 12px; margin: 0; max-width: min(520px, calc(100vw - 48px)); padding: 10px 14px 10px 0;
+    background: var(--bg); color: var(--fg); border: 1px solid var(--muted); border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.18); line-height: 1.45; }
+  #help ul { margin: 0; padding-left: 26px; }
+  #help li + li { margin-top: 4px; }
   #tuning { display: flex; gap: 6px 18px; flex-wrap: wrap; padding: 4px 12px 8px; border-bottom: 1px solid var(--muted); }
   #tuning label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
   #tuning input { width: 5.5em; margin: 0; }
@@ -47,6 +54,7 @@
   .bounds { fill: none; stroke: var(--muted); stroke-dasharray: 4 4; }
 </style>
 <header>
+  <button id="info" popovertarget="help" title="How to use this demo" aria-label="How to use this demo"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></button>
   <button id="shuffle">New graph</button>
   <button id="reheat">Reheat</button>
   <button id="reroute" title="Route every wire again where the nodes are now">Reroute</button>
@@ -54,9 +62,20 @@
   <label title="Which way data flows through the graph">Flow <select id="flow"><option value="down">Top-down</option><option value="right">Left-right</option></select></label>
   <label title="While a node is dragged, every other node stays where it is"><input type="checkbox" id="lock"> Lock stationary nodes</label>
   <label><input type="checkbox" id="dark"> Dark mode</label>
-  <span id="status"></span>
-  <span style="color: var(--muted)">Click + to add a node, or drag from + to place one; drag a node to move it (it stays pinned where you let go; with Lock stationary nodes, nothing else moves); wires are routed again when you let go; hover a node and click its pin to pin or unpin it; drag a wire's run to reroute it by hand; drag from a port to an input or output on another node to connect them; click a wire or node to select it (Shift-, Ctrl- or Cmd-click to add or remove one), and the background to clear the selection; Delete (the button or the key) removes the selected nodes and wires; Shift-drag empty space to pan, and scroll to zoom.</span>
 </header>
+<!-- How to use the demo: opened by the info button; a click elsewhere or Escape closes it. -->
+<div id="help" popover>
+  <ul>
+    <li>Click + to add a node, or drag from + to place one.</li>
+    <li>Drag a node to move it: it stays pinned where you let go, and the wires are routed again. With Lock stationary nodes, nothing else moves.</li>
+    <li>Hover a node and click its pin to pin or unpin it.</li>
+    <li>Drag a wire's run to reroute it by hand.</li>
+    <li>Drag from a port to an input or output on another node to connect them.</li>
+    <li>Click a wire or node to select it (Shift-, Ctrl- or Cmd-click to add or remove one), and the background to clear the selection.</li>
+    <li>Delete (the button or the key) removes the selected nodes and wires.</li>
+    <li>Shift-drag empty space to pan, and scroll to zoom.</li>
+  </ul>
+</div>
 <div id="tuning" title="How the router spreads the wires' runs"></div>
 <svg id="svg"></svg>
 <script type="importmap">{"imports":{
@@ -140,15 +159,27 @@ const view = el("g", {}, svg), pan = [0, 0];
 let zoom = 1;
 const layer = {bounds: el("rect", {class: "bounds"}, view), links: el("g", {}, view), nodes: el("g", {}, view)};
 
+// The graph's box: the view less a 20-pixel border, and never less than MIN_BOX across and down, so
+// that even in a small view (such as the docs page's demo pane) the nodes have room to move. The view
+// starts zoomed out to show all of it (fitView).
+const MIN_BOX = [1100, 900];
 function bounds() {
   const r = svg.getBoundingClientRect();
-  return [[20, 20], [Math.max(400, r.width - 20), Math.max(300, r.height - 20)]];
+  return [[20, 20], [20 + Math.max(MIN_BOX[0], r.width - 40), 20 + Math.max(MIN_BOX[1], r.height - 40)]];
+}
+// Zooms (never in past 1) and pans the view to show the whole box, centered. It is refit on a resize
+// until the view is panned or zoomed by hand.
+let fitted = true;
+function fitView() {
+  const r = svg.getBoundingClientRect(), [, [x1, y1]] = box.extent(), w = x1 + 20, h = y1 + 20;
+  const k = Math.min(1, r.width / w, r.height / h);
+  setView((r.width - k * w) / 2, (r.height - k * h) / 2, k);
+  fitted = true;
 }
 
 function start() {
   ({nodes, links} = makeGraph());
   selected = new Set();
-  setView(0, 0, 1);
   deleteButton.disabled = true;
   const [[x0, y0], [x1, y1]] = bounds();
   // Spread over the whole box to start: across at random, and along the flow by layer (each in its own
@@ -165,6 +196,7 @@ function start() {
   // router keeps wires inside the same region.
   box = forceBox(x0, y0, x1, y1).margin(2 * router.borderSpacing());
   router.bounds(box.extent());
+  fitView();
   endRelax();
   layout();
 }
@@ -348,7 +380,6 @@ function draw() {
     w.d = d;
   }
   updateFocus();
-  document.getElementById("status").textContent = `alpha ${simulation.alpha().toFixed(3)} · searches ${router.searchCount()}`;
 }
 
 // The wires under the pointer are focused: the wire itself, or every wire leaving or entering the port
@@ -483,6 +514,7 @@ svg.addEventListener("pointerdown", e => {
   addEventListener("pointercancel", up);
 });
 function setView(x, y, k) {
+  fitted = false;
   pan[0] = x;
   pan[1] = y;
   zoom = k;
@@ -758,7 +790,13 @@ document.getElementById("flow").onchange = e => {
 };
 document.getElementById("reheat").onclick = () => { endRelax(); for (const l of links) router.clearUserRoute(l); simulation.alpha(1).restart(); };
 document.getElementById("reroute").onclick = () => { endRelax(); settle(true); };
-addEventListener("resize", () => { endRelax(); box.extent(bounds()); router.bounds(box.extent()); simulation.alpha(0.3).restart(); });
+addEventListener("resize", () => {
+  endRelax();
+  box.extent(bounds());
+  router.bounds(box.extent());
+  if (fitted) fitView();
+  simulation.alpha(0.3).restart();
+});
 start();
 window.__graph = () => ({nodes, links, router, simulation});
 </script>
