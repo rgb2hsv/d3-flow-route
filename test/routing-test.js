@@ -300,7 +300,8 @@ it("orthogonalRouter.stableLanes does not hold a U-shaped run further out than t
 
 it("orthogonalRouter.debugSprings join runs to runs or nodes, never empty space", () => {
   const boxes = [{x: -60, y: 40, width: 50, height: 20}, {x: 30, y: 40, width: 60, height: 20}, {x: 120, y: 90, width: 40, height: 30}];
-  const router = orthogonalRouter().debugSprings(true).obstacles(boxes);
+  // Without the spread, which keeps runs off nodes: some come near enough for node springs.
+  const router = orthogonalRouter().debugSprings(true).laneCapture(0).obstacles(boxes);
   // A trunk from one port to three, and wires crossing near them.
   const connections = [
     connection([0, 0], [-80, 160]), connection([0, 0], [100, 160]), connection([0, 0], [200, 160]),
@@ -388,17 +389,26 @@ it("orthogonalRouter.route spreads runs sharing a wide channel evenly, about lan
   assert(Math.abs(ys.reduce((a, b) => a + b) / 4 - 100) < 1, `not centered: ${ys}`);
 });
 
-it("orthogonalRouter.route keeps runs in a narrow channel a lane apart, inside it", () => {
+it("orthogonalRouter.route keeps runs in a narrow channel a lane apart, and with nodeGap evenly off its walls", () => {
   // The channel between two nodes is 40 high: four runs fit a lane apart, not two lanes apart.
   const boxes = [{x: -100, y: -40, width: 600, height: 120}, {x: -100, y: 120, width: 600, height: 120}];
-  const cs = [0, 1, 2, 3].map(i => connection([-120 + i * 0, 0], [520, 200]));
-  cs.forEach((c, i) => { c.from = [-150 - i * 10, 60]; c.to = [550 + i * 10, 140]; c.direction = "east"; });
-  const router = orthogonalRouter().laneSpacing(10).laneSpread(2).borderSpacing(5).obstacles(boxes);
-  router.route(cs);
-  const runs = cs.map(c => c.path.filter((p, i, r) => i + 1 < r.length && p[1] === r[i + 1][1] && Math.min(p[0], r[i + 1][0]) < 0 && Math.max(p[0], r[i + 1][0]) > 400));
-  const ys = runs.map(r => (assert(r.length === 1, JSON.stringify(cs.map(c => c.path))), r[0][1])).sort((a, b) => a - b);
+  const channel = gap => {
+    const cs = [0, 1, 2, 3].map(() => connection([0, 0], [0, 0]));
+    cs.forEach((c, i) => { c.from = [-150 - i * 10, 60]; c.to = [550 + i * 10, 140]; c.direction = "east"; });
+    const router = orthogonalRouter().laneSpacing(10).laneSpread(2).borderSpacing(5).obstacles(boxes);
+    if (gap != null) router.nodeGap(gap);
+    router.route(cs);
+    const runs = cs.map(c => c.path.filter((p, i, r) => i + 1 < r.length && p[1] === r[i + 1][1] && Math.min(p[0], r[i + 1][0]) < 0 && Math.max(p[0], r[i + 1][0]) > 400));
+    return runs.map(r => (assert(r.length === 1, JSON.stringify(cs.map(c => c.path))), r[0][1])).sort((a, b) => a - b);
+  };
+  let ys = channel(null);
   ys.slice(1).forEach((y, i) => assert(y - ys[i] >= 10 - 1e-6, `${ys}`));
   ys.forEach(y => assert(y > 80 && y < 120, `outside the channel: ${ys}`));
+  // Pushed off the nodes as hard as off each other, the runs share the channel with its walls. Each
+  // run's bends limit how far it may go, so the gaps are near even, not exactly.
+  ys = channel(20);
+  const gaps = [ys[0] - 80].concat(ys.slice(1).map((y, i) => y - ys[i]), [120 - ys[ys.length - 1]]);
+  gaps.forEach(g => assert(g >= 6 && g <= 12, `uneven gaps ${gaps}`));
 });
 
 it("orthogonalRouter.route shares a channel too narrow for its runs with smaller, even gaps", () => {

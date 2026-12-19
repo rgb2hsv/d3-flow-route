@@ -5,10 +5,10 @@
 // does every connection of a layout and then separates them: each interior run is centered in the free
 // channel it can slide in, and runs of different connections that would lie on top of each other are
 // spread into lanes at least laneSpacing apart, ordered to cross as few of their neighbors' stubs as
-// possible, then spread evenly across the channel they share (laneSpread; a U-shaped run that wraps
-// round a node stays against it). Both placements are solved for, not nudged (placeLanes: VPSC, and
-// for the spread, springs between neighboring lanes); the spread is applied once, to the layout chosen
-// (spreadLanes). A long port leg that crowds another run is split a stub out from its
+// possible (placed exactly: placeLanes, VPSC), then spread evenly by springs between lanes that a sweep
+// finds neighboring each other (laneSpread, laneCapture; a U-shaped run that wraps round a node stays
+// against it): at the spread where the channel has room, evenly closer where it has not. The spread is
+// applied once, to the layout chosen (spreadLanes). A long port leg that crowds another run is split a stub out from its
 // port so the rest of it can slide too (splitLegs), and connections still crowded are searched again
 // with those spots costly, to find roomier channels (separate). A run that was placed before keeps
 // its place where it still may (stableLanes, never further out round a node than the router put it),
@@ -461,6 +461,8 @@ function Router() {
   this._routeMemory = true;
   this._stableLanes = true;
   this._laneSpread = 2;
+  this._laneCapture = 3;
+  this._nodeGap = null;
   this._laneMotion = false;
   this._laneFrequency = 8;
   this._nodeSpringStrength = 4;
@@ -549,12 +551,30 @@ Router.prototype = {
     return this;
   },
   // How far apart lanes of runs that share a channel would like to be, as a multiple of the lane
-  // spacing (2 by default): spread evenly at this gap where the channel has room, closer where it has
-  // not (never below the lane spacing). 1 or less leaves them where the hard spacing put them.
+  // spacing (2 by default; 1 or less: the lane spacing): springs between neighboring lanes spread them
+  // evenly at this gap where the channel has room, and evenly closer where it has not (spreadLanes()).
   laneSpread: function(factor) {
     if (!arguments.length) return this._laneSpread;
     if (+factor !== this._laneSpread) this.invalidate();
     this._laneSpread = +factor;
+    return this;
+  },
+  // How near neighboring lanes must lie for a spring to join them, as a multiple of the lane spacing (3
+  // by default): nearer runs spread evenly together, farther ones keep their places. 0 turns the springs
+  // off, leaving the lanes where the hard spacing put them.
+  laneCapture: function(factor) {
+    if (!arguments.length) return this._laneCapture;
+    if (+factor !== this._laneCapture) this.invalidate();
+    this._laneCapture = +factor;
+    return this;
+  },
+  // How far the spread keeps runs off the nodes beside them, in pixels from the obstacle's edge (null,
+  // the default: the border spacing): within it a spring pushes a run away, never pulls it back.
+  nodeGap: function(distance) {
+    if (!arguments.length) return this._nodeGap == null ? this._borderSpace : this._nodeGap;
+    var value = distance == null ? null : +distance;
+    if (value !== this._nodeGap) this.invalidate();
+    this._nodeGap = value;
     return this;
   },
   // Whether the runs move to their places over time (stepLanes()) instead of jumping there: turn it on
@@ -1104,8 +1124,8 @@ Router.prototype = {
     this.spreadLanes();
   },
 
-  // The layout of separate() before the even spread: the trials compare layouts by crowding, which the
-  // spread does not decide, so only the one chosen is spread.
+  // The layout of separate() before the even spread: the trials compare layouts by crowding before
+  // the spread, and only the one chosen is spread.
   chooseLayout: function(connections) {
     var self = this, spacing = this.laneSpacing(), memory = [new Map(this.lastRuns[0]), new Map(this.lastRuns[1])];
     connections.forEach(function(c) { tidyPath(c.path); });
@@ -1145,62 +1165,216 @@ Router.prototype = {
     this.buildNeighbors(1);
   },
 
-  // Spreads the lanes of the last layout evenly (laneSpread): neighboring lanes of runs that may spread
-  // are pushed apart toward laneSpread lane spacings by one-sided springs, against each run's pull to
-  // its desired place, within its channel (or as far out of it as the lane spacing already put it), and
-  // every pair that may conflict stays a lane apart (placeLanes): lanes spread evenly where the channel
-  // has room, and closer, never below the lane spacing, where it has not. U-shaped runs do not spread:
-  // they would leave the node they wrap round, lengthening both their legs. Runs along y go first (they
-  // set where the runs along x end). A connection the spread bends backwards or pushes into a node more
-  // goes back to where it was.
+  // Spreads the lanes of the last layout evenly with springs. A sweep along each axis (the runs along x,
+  // then along y, then along x again, each seeing where the last pass moved the runs) goes through the lanes
+  // as they lie: whenever two lanes become neighbors across (one just above the other, with nothing
+  // between them, somewhere along their shared extent) and lie within the capture distance (laneCapture)
+  // of each other, a spring joins them. Every spring would like its two lanes laneSpread lane spacings
+  // apart, pushing or pulling; the nodes' edges join the sweep too, and a spring to one only pushes, out
+  // to nodeGap, as does one to a lane that never moves (a port stub), out to the spread. Each lane is also pulled,
+  // weakly, to where the layout put it, never passes its neighbors, and never comes nearer a node than
+  // it already was. Lanes in a channel with room come out evenly at the spread; lanes in a channel too
+  // narrow for them share it evenly with each other and its walls, nearer than a lane spacing. Runs that share a port get no spring (they may share a line), and U-shaped runs
+  // do not move (they would leave the node they wrap round). The springs are solved by projected
+  // Gauss-Seidel: each lane in turn goes to the balance of its springs and pull, within its limits. A
+  // connection the spread bends backwards or pushes into a node more goes back to where it was.
   spreadLanes: function() {
-    var self = this, spacing = this.laneSpacing(), rest = this._laneSpread * spacing;
-    if (!(rest > spacing) || this.holdLayout) return;
+    var self = this, spacing = this.laneSpacing(), rest = Math.max(this._laneSpread, 1) * spacing;
+    var capture = this._laneCapture * spacing;
+    if (this.holdLayout || !(capture > 0)) return;
+    var nodeRest = this.nodeGap();
     var before = new Map(); // each moved connection's path before the spread
-    [1, 0].forEach(function(axis) {
-      var across = 1 - axis, lanes = self.laneItems[axis], n = lanes.length, i;
+    var placed = new Map(), movedLanes = []; // each lane's place before the spread; [axis, lane] of those moved
+    // The runs along x, then along y (which then end where the first pass put them), then along x
+    // again: the first pass swept the runs along x with the extents they had before the second moved them.
+    [0, 1, 0].forEach(function(axis) {
+      var along = axis, across = 1 - axis, lanes = self.laneItems[axis], n = lanes.length, i;
       if (n === 0) return;
+      lanes.forEach(function(lane) { if (!placed.has(lane)) placed.set(lane, lane.target); });
       var y = lanes.map(function(lane) { return lane.target; });
-      var fixed = lanes.map(function(lane) { return lane.fixed || lane.runs.length === 0; });
-      var spreads = function(i) { return !fixed[i] && !lanes[i].uShape; };
-      var orderPair = function(c) { // with the smaller of the two lanes' gaps (a shared narrow channel)
-        var gap = Math.min(lanes[c[0]].gap, lanes[c[1]].gap);
-        return y[c[0]] < y[c[1]] || (y[c[0]] === y[c[1]] && c[0] < c[1]) ? [c[0], c[1], gap] : [c[1], c[0], gap];
-      };
-      var candidates = self.lanePairs[axis];
-      var constraints = candidates.filter(function(c) { return Math.abs(y[c[0]] - y[c[1]]) < 4 * rest; }).map(orderPair);
-      var lo = lanes.map(function(lane, i) { return fixed[i] ? lane.target : Math.min(lane.lo, lane.target); });
-      var hi = lanes.map(function(lane, i) { return fixed[i] ? lane.target : Math.max(lane.hi, lane.target); });
-      var desired = lanes.map(function(lane, i) { return fixed[i] ? lane.target : lane.desired; });
-      for (var round = 0; round < 4; ++round) {
-        // A spring joins neighboring lanes: a constrained pair of runs that spread, with no run
-        // constrained to both between them.
-        var keys = new Set(), after = [];
-        for (i = 0; i < n; ++i) after.push([]);
-        constraints.forEach(function(c) { keys.add(c[0] + "," + c[1]); after[c[0]].push(c[1]); });
-        var springs = constraints.filter(function(c) {
-          return spreads(c[0]) && spreads(c[1]) && !after[c[0]].some(function(m) { return keys.has(m + "," + c[1]); });
-        });
-        if (springs.length === 0) break;
-        var placed = placeLanes({desired: desired, lo: lo, hi: hi, fixed: fixed, constraints: constraints, gap: spacing,
-          springs: springs, rest: rest, stiffness: SPREAD_STIFFNESS});
-        for (i = 0; i < n; ++i) y[i] = fixed[i] ? lanes[i].target : clamp(placed[i], lanes[i].hardLo, lanes[i].hardHi);
-        // Spreading may have brought runs near that were not before: keep those a lane apart too (in
-        // the order they now lie; pairs already constrained keep theirs).
-        var known = new Set(constraints.map(function(c) { return Math.min(c[0], c[1]) + "," + Math.max(c[0], c[1]); }));
-        var added = false;
-        candidates.forEach(function(c) {
-          var key = Math.min(c[0], c[1]) + "," + Math.max(c[0], c[1]);
-          if (known.has(key) || Math.abs(y[c[0]] - y[c[1]]) >= 4 * rest) return;
-          constraints.push(orderPair(c));
-          added = true;
-        });
-        if (!added) break;
-      }
-      // The spread places become the lanes' targets; while lanes move (laneMotion()), stepLanes() takes
-      // them there, otherwise they go now.
+      var desired = lanes.map(function(lane) { return placed.get(lane); }); // pulled to where the layout put it
+      var moves = lanes.map(function(lane) { return !lane.fixed && lane.runs.length > 0 && !lane.uShape; });
+      var lo = lanes.map(function(lane, i) { return Math.max(lane.hardLo, Math.min(lane.lo, desired[i])); });
+      var hi = lanes.map(function(lane, i) { return Math.min(lane.hardHi, Math.max(lane.hi, desired[i])); });
+      // A lane never passes the far end of a segment beside one of its runs (it would bend it backwards):
+      // that end is where the run beyond it lies, so the lane keeps to its side of that run's lane as it
+      // moves (or of the end itself, where no lane holds it). beside[i]: [lane or -1, place, 1 above | -1 below].
+      var laneOf = new Map(), beside = [];
       lanes.forEach(function(lane, i) {
-        if (fixed[i] || Math.abs(y[i] - lane.target) < EPSILON) return;
+        lane.runs.forEach(function(r) {
+          if (!laneOf.has(r[0])) laneOf.set(r[0], []);
+          laneOf.get(r[0])[r[1]] = i;
+        });
+      });
+      lanes.forEach(function(lane, i) {
+        var list = [];
+        beside.push(list);
+        if (!moves[i]) return;
+        lane.runs.forEach(function(r) {
+          var p = r[0].path, held = laneOf.get(r[0]);
+          [[r[1] - 1, r[1] - 2], [r[1] + 2, r[1] + 2]].forEach(function(e) {
+            var k = e[0];
+            if (k < 0 || k >= p.length) return;
+            var v = p[k][across], j = held[e[1]], side = v < y[i] - EPSILON ? -1 : v > y[i] + EPSILON ? 1 : 0;
+            if (side !== 0) list.push([j === undefined || j === i ? -1 : j, v, side]);
+          });
+        });
+      });
+      // Where each lane lies along now: from its runs' paths, which the pass along the other axis moved.
+      var extent = lanes.map(function(lane) {
+        if (lane.runs.length === 0) return [lane.a0, lane.a1];
+        var a0 = INF, a1 = -INF;
+        lane.runs.forEach(function(r) {
+          var p = r[0].path, u = p[r[1]][along], v = p[r[1] + 1][along];
+          a0 = Math.min(a0, u, v);
+          a1 = Math.max(a1, u, v);
+        });
+        return [a0, a1];
+      });
+      // Lanes whose runs share a port (every run of each, as a trunk does) may share a line.
+      var sharePort = function(a, b) {
+        if (a >= n || b >= n) return false;
+        var ea = lanes[a].ends, eb = lanes[b].ends;
+        for (var e = 0; e < ea.length; ++e) if (eb.indexOf(ea[e]) >= 0) return true;
+        return false;
+      };
+      // The nodes' edges along this axis (each obstacle's two sides across) join the sweep after the
+      // lanes, as entries n and up that never move: a lane near one is pushed off it, never pulled.
+      self.obstacleList.forEach(function(box) {
+        var a0 = boxPos(box, along), a1 = a0 + boxDim(box, along), c = boxPos(box, across);
+        [c, c + boxDim(box, across)].forEach(function(edge) {
+          y.push(edge);
+          desired.push(edge);
+          moves.push(false);
+          extent.push([a0, a1]);
+        });
+      });
+      var entries = y.length;
+      // A spring is as strong as its lanes run alongside each other, saturating: half strength for as
+      // long as the spread, nearly full for a long way (SPREAD_STIFFNESS, against each lane's pull of
+      // 1). A neighbor that only touches a lane barely pushes it; neighbors alongside for good measure
+      // push alike, so a squeezed chain of them shares its room evenly (strength exactly in proportion
+      // to the length alongside would let small differences in length tilt it).
+      // A spring fades as its lanes start farther apart, from full at the spread to nothing at the
+      // capture distance: as lanes drift through it, the spread changes smoothly, not by a jump.
+      var fade = function(gap) { return capture > rest ? clamp((capture - gap) / (capture - rest), 0, 1) : 1; };
+      // Per entry, the entries its springs join above and below: [entry, strength, least gap].
+      var springs = new Map(), up = [], down = [];
+      for (i = 0; i < entries; ++i) {
+        up.push([]);
+        down.push([]);
+      }
+      // Joins a (below) and b (above) if they are near enough and may move. Two lanes never come nearer
+      // than they were or half a lane spacing, whichever is less.
+      var link = function(a, b) {
+        var gap = y[b] - y[a];
+        if ((!moves[a] && !moves[b]) || gap >= capture) return false;
+        var key = Math.min(a, b) + "," + Math.max(a, b);
+        if (springs.has(key) || sharePort(a, b)) return false;
+        var alongside = Math.min(extent[a][1], extent[b][1]) - Math.max(extent[a][0], extent[b][0]);
+        alongside = Math.max(alongside, 0);
+        var strength = SPREAD_STIFFNESS * alongside / (alongside + rest) * fade(gap);
+        var least = a < n && b < n ? Math.max(0, Math.min(gap, 0.5 * spacing)) : 0;
+        springs.set(key, [a, b]);
+        up[a].push([b, strength, least]);
+        down[b].push([a, strength, least]);
+        return true;
+      };
+      // The sweep: lanes open and close along the axis (closing first, so runs that meet end to end are
+      // not neighbors); the open ones are kept in order across.
+      var sweep = function() {
+        var events = [], open = [], added = false;
+        for (var j = 0; j < entries; ++j) {
+          if (extent[j][1] - extent[j][0] < EPSILON) continue;
+          events.push([extent[j][0], 1, j], [extent[j][1], 0, j]);
+        }
+        events.sort(function(e, f) { return e[0] - f[0] || e[1] - f[1] || e[2] - f[2]; });
+        events.forEach(function(e) {
+          var v = e[2], k;
+          if (e[1] === 1) {
+            for (k = 0; k < open.length && (y[open[k]] < y[v] || (y[open[k]] === y[v] && open[k] < v)); ++k);
+            open.splice(k, 0, v);
+            if (k > 0 && link(open[k - 1], v)) added = true;
+            if (k + 1 < open.length && link(v, open[k + 1])) added = true;
+          } else {
+            k = open.indexOf(v);
+            open.splice(k, 1);
+            if (k > 0 && k < open.length && link(open[k - 1], open[k])) added = true;
+          }
+        });
+        return added;
+      };
+      // Where lane j balances: its pull, its springs to lanes that move, and the springs of what never
+      // moves (node edges, port stubs) that it would come nearer than their rest (nodeGap, or the
+      // spread): those only push, so the ones pressed where it balances are found by trying, from none,
+      // until the set settles (it moves one way, so a few tries do).
+      var balance = function(j) {
+        var sum = desired[j], weight = 1, q, e, r;
+        for (q = 0; q < up[j].length; ++q) {
+          e = up[j][q];
+          if (!moves[e[0]]) continue;
+          sum += e[1] * (y[e[0]] - rest);
+          weight += e[1];
+        }
+        for (q = 0; q < down[j].length; ++q) {
+          e = down[j][q];
+          if (!moves[e[0]]) continue;
+          sum += e[1] * (y[e[0]] + rest);
+          weight += e[1];
+        }
+        var to = sum / weight;
+        for (var attempt = 0; attempt < 8; ++attempt) {
+          var s2 = sum, w2 = weight;
+          for (q = 0; q < up[j].length; ++q) {
+            e = up[j][q];
+            r = e[0] >= n ? nodeRest : rest;
+            if (moves[e[0]] || y[e[0]] - to >= r) continue;
+            s2 += e[1] * (y[e[0]] - r);
+            w2 += e[1];
+          }
+          for (q = 0; q < down[j].length; ++q) {
+            e = down[j][q];
+            r = e[0] >= n ? nodeRest : rest;
+            if (moves[e[0]] || to - y[e[0]] >= r) continue;
+            s2 += e[1] * (y[e[0]] + r);
+            w2 += e[1];
+          }
+          var next = s2 / w2;
+          if (Math.abs(next - to) < 1e-6) break;
+          to = next;
+        }
+        return to;
+      };
+      var solve = function() {
+        for (var iteration = 0; iteration < 500; ++iteration) {
+          var moved = 0;
+          for (var j = 0; j < n; ++j) {
+            if (!moves[j]) continue;
+            var floor = lo[j], ceiling = hi[j], q;
+            for (q = 0; q < up[j].length; ++q) ceiling = Math.min(ceiling, y[up[j][q][0]] - up[j][q][2]);
+            for (q = 0; q < down[j].length; ++q) floor = Math.max(floor, y[down[j][q][0]] + down[j][q][2]);
+            for (q = 0; q < beside[j].length; ++q) {
+              var b = beside[j][q], at = b[0] >= 0 ? y[b[0]] : b[1];
+              if (b[2] > 0) ceiling = Math.min(ceiling, at);
+              else floor = Math.max(floor, at);
+            }
+            var to = floor <= ceiling ? clamp(balance(j), floor, ceiling) : clamp(balance(j), lo[j], hi[j]);
+            moved = Math.max(moved, Math.abs(to - y[j]));
+            y[j] = to;
+          }
+          if (moved < 0.01) break;
+        }
+      };
+      // Spreading may bring lanes within reach that were not: sweep again, a few times at most.
+      for (var round = 0; round < 3 && sweep(); ++round) solve();
+      // The spread places become the lanes' targets; while lanes move (laneMotion()), stepLanes() takes
+      // them there, otherwise they go now. Each lane keeps the least gap its springs left it (gap), which
+      // the motion keeps instead of the lane spacing.
+      lanes.forEach(function(lane, i) {
+        lane.gap = spacing;
+        up[i].concat(down[i]).forEach(function(e) { if (e[0] < n) lane.gap = Math.min(lane.gap, Math.abs(y[e[0]] - y[i])); });
+        if (!moves[i] || Math.abs(y[i] - lane.target) < EPSILON) return;
+        if (Math.abs(lane.target - placed.get(lane)) < EPSILON) movedLanes.push([axis, lane]);
         lane.target = y[i];
         if (!self._laneMotion) lane.shown = y[i];
         lane.runs.forEach(function(r) {
@@ -1217,11 +1391,30 @@ Router.prototype = {
         });
       });
     });
+    var undone = new Set();
     before.forEach(function(old, connection) {
       var signsBefore = segmentSigns(old), signsAfter = segmentSigns(connection.path), flipped = false;
       for (var k = 0; k < signsBefore.length; ++k) if (signsBefore[k] * signsAfter[k] < 0) flipped = true;
-      if (flipped || self.nodeHits(connection.path) > self.nodeHits(old)) connection.path = old;
+      if (flipped || self.nodeHits(connection.path) > self.nodeHits(old)) undone.add(connection);
     });
+    // A lane moves as one: where any of its runs goes back, all of them do, with what remembers them.
+    if (undone.size > 0) movedLanes.forEach(function(m) {
+      var axis = m[0], lane = m[1], target = placed.get(lane), across = 1 - axis;
+      if (!lane.runs.some(function(r) { return undone.has(r[0]); })) return;
+      lane.target = target;
+      lane.shown = target;
+      lane.runs.forEach(function(r) {
+        r[0].path[r[1]][across] = target;
+        r[0].path[r[1] + 1][across] = target;
+      });
+      lane.memory.forEach(function(mem) {
+        var list = self.lastRuns[axis].get(mem[0]);
+        if (!list || mem[1] >= list.length) return;
+        list[mem[1]].target = target;
+        list[mem[1]].shown = target;
+      });
+    });
+    if (movedLanes.length > 0) this.collectDebugSprings(); // the springs as the lanes now lie
   },
 
   // How many times the interior segments of `path` cut into an obstacle (by more than a pixel).
@@ -2027,19 +2220,13 @@ Router.prototype = {
     var constraints = [];
     var hardLos = items.map(function(item) { return item.hardLo; }), hardHis = items.map(function(item) { return item.hardHi; });
     // Places every item for the constraints, as near its desired place as they allow and within lo and
-    // hi where they leave room (see placeLanes), then within its hard limits. With `shrink`, a channel
-    // too narrow for its runs a lane apart shares its room: their gaps shrink evenly, down to LEAST_GAP
-    // lane spacings, until they fit; past that (or without `shrink`) the hard limits win. Each item
-    // keeps the gap it got (item.gap). Returns the places before the hard limits.
-    var place = function(lo, hi, shrink) {
-      var factors = new Array(ni).fill(1);
+    // hi where they leave room (see placeLanes), then within its hard limits: where the lane spacing
+    // and those cannot both be kept, the hard limits win (the springs then share the room, spreadLanes()).
+    // Returns the places before the hard limits.
+    var place = function(lo, hi) {
       var y = placeLanes({desired: items.map(function(item) { return item.desired; }), lo: lo, hi: hi,
-        fixed: items.map(function(item) { return item.fixed; }), constraints: constraints, gap: spacing,
-        shrink: shrink ? LEAST_GAP : 1, factors: factors});
-      items.forEach(function(item, i) {
-        item.y = clamp(y[i], item.hardLo, item.hardHi);
-        item.gap = factors[i] * spacing;
-      });
+        fixed: items.map(function(item) { return item.fixed; }), constraints: constraints, gap: spacing});
+      items.forEach(function(item, i) { item.y = clamp(y[i], item.hardLo, item.hardHi); });
       return y;
     };
     // How far past its hard limits the lane spacing pushed the farthest item.
@@ -2165,13 +2352,11 @@ Router.prototype = {
       constraints = pairs.map(function(p) { return rank[p[0]] < rank[p[1]] ? [p[0], p[1]] : [p[1], p[0]]; });
       constraints.sort(function(a, b) { return rank[a[0]] - rank[b[0]] || rank[a[1]] - rank[b[1]]; });
       if (byLanes) orientByLanes();
-      // No room in the crossing order: fall back to lanes, and where even those do not fit, share the
-      // room (smaller gaps).
-      var placed = place(hardLos, hardHis, byLanes);
-      if (!byLanes && excess(placed) > 1e-2) {
+      var placed = place(hardLos, hardHis);
+      if (!byLanes && excess(placed) > 1e-2) { // no room in that order: fall back to lanes
         byLanes = true;
         orientByLanes();
-        place(hardLos, hardHis, true);
+        place(hardLos, hardHis);
       }
     }
 
@@ -2185,7 +2370,8 @@ Router.prototype = {
       var lane = {runs: [], memory: [], target: item.y, shown: item.y, velocity: 0, hardLo: item.hardLo, hardHi: item.hardHi,
         a0: item.a0, a1: item.a1, nearRuns: null, nearNodes: null, fixed: item.fixed,
         lo: item.lo, hi: item.hi, desired: item.desired, uShape: item.uShape, // for spreadLanes()
-        gap: item.gap === undefined ? spacing : item.gap, // how far it keeps from conflicting runs
+        gap: spacing, // how far it keeps from conflicting runs (less where the springs share a channel)
+        ends: item.ends, // the ports all its runs share
         owners: item.runs.map(function(ri) { return runs[ri].connection; })}; // fixed runs' too
       if (item.fixed || !self._laneMotion) return lane;
       var shown = 0, velocity = 0, all = true;
@@ -2277,8 +2463,7 @@ Router.prototype = {
 // limits: a small quadratic program, solved exactly below.
 
 var HEAVY = 1e6; // the weight of a variable that should not move
-var SPREAD_STIFFNESS = 30; // the spreading springs' strength, against the pull of 1 to a desired place
-var LEAST_GAP = 0.5; // how far a channel too narrow for its runs may shrink their gaps, as a fraction of the lane spacing
+var SPREAD_STIFFNESS = 30; // the spreading springs' strength, against each lane's pull of 1 to its place
 
 // The places y nearest the desired ones (minimizing Σ weight·(y − desired)²) with y[right] − y[left] ≥ gap
 // for each constraint [left, right, gap]: VPSC (Dwyer, Marriott and Stuckey, "Fast node overlap
@@ -2426,141 +2611,51 @@ function topoOrder(n, cons) {
 }
 
 // Places lanes: o.desired, o.lo, o.hi and o.fixed give each variable's desired place, limits and
-// whether it may move; each pair [first, second] of o.constraints keeps second at least a gap after
-// first (its third element, or o.gap; they must not form a cycle). Each variable comes as near its
-// desired place as that allows, within its limits where the gaps leave room. Where they do not, with
-// o.shrink (a fraction below 1) the gaps of that group shrink evenly, to no less than that fraction of
-// themselves, until it fits (the largest that does, found by bisection); past that, or without
-// o.shrink, the gaps win. o.factors, if given, gets each variable's gap fraction. With o.springs,
-// pairs [first, second] are also pushed apart toward o.rest by one-sided springs of strength
-// o.stiffness: an even spread of the lanes where the channel has room. The groups of variables linked
-// by constraints are placed apart: without springs, exactly in one step (vpsc), and with them by
-// accelerated projected gradient descent, each step projected back onto the constraints with vpsc.
-// Returns the places.
+// whether it may move; each pair [first, second] of o.constraints keeps second at least o.gap after
+// first (they must not form a cycle). Each variable comes as near its desired place as that allows,
+// within its limits where the gaps leave room (where they do not, the gaps win). The groups of
+// variables linked by constraints are placed apart, each exactly in one step (vpsc). Returns the places.
 function placeLanes(o) {
   var n = o.desired.length, y = new Array(n), group = iota(n), groups = new Map(), i;
   // A fixed variable never moves, so a gap to it is only a limit on the other: the groups do not join
   // through it (fixed runs, such as port stubs, would otherwise chain most of a layout into one group).
-  var below = [], above = [], constraints = []; // per variable, the fixed places [place, gap] each side
-  for (i = 0; i < n; ++i) {
-    below.push([]);
-    above.push([]);
-  }
+  var lo = o.lo.slice(), hi = o.hi.slice(), constraints = [];
   o.constraints.forEach(function(c) {
-    var a = c[0], b = c[1], gap = c.length > 2 ? c[2] : o.gap;
+    var a = c[0], b = c[1];
     if (o.fixed[a] && o.fixed[b]) return;
-    if (o.fixed[a]) below[b].push([o.desired[a], gap]);
-    else if (o.fixed[b]) above[a].push([o.desired[b], gap]);
-    else constraints.push([a, b, gap]);
+    if (o.fixed[a]) lo[b] = Math.max(lo[b], o.desired[a] + o.gap);
+    else if (o.fixed[b]) hi[a] = Math.min(hi[a], o.desired[b] - o.gap);
+    else constraints.push(c);
   });
-  // A variable's limits with every gap scaled by f.
-  var limitLo = function(v, f) {
-    var l = o.lo[v];
-    below[v].forEach(function(p) { l = Math.max(l, p[0] + f * p[1]); });
-    return l;
-  };
-  var limitHi = function(v, f) {
-    var h = o.hi[v];
-    above[v].forEach(function(p) { h = Math.min(h, p[0] - f * p[1]); });
-    return h;
-  };
   constraints.forEach(function(c) { unite(group, c[0], c[1]); });
   for (i = 0; i < n; ++i) {
     var root = find(group, i);
-    if (!groups.has(root)) groups.set(root, {vars: [], cons: [], springs: []});
+    if (!groups.has(root)) groups.set(root, {vars: [], cons: []});
     groups.get(root).vars.push(i);
   }
   constraints.forEach(function(c) { groups.get(find(group, c[0])).cons.push(c); });
-  (o.springs || []).forEach(function(c) { groups.get(find(group, c[0])).springs.push(c); });
   groups.forEach(function(g) {
     var vars = g.vars, m = vars.length, local = new Map(), j;
+    if (m === 1) {
+      var v = vars[0];
+      // Between limits that leave no room (fixed runs a lane each side, too close), the middle.
+      y[v] = o.fixed[v] ? o.desired[v] : lo[v] > hi[v] ? 0.5 * (lo[v] + hi[v]) : clamp(o.desired[v], lo[v], hi[v]);
+      return;
+    }
     vars.forEach(function(v, j) { local.set(v, j); });
-    var desired = vars.map(function(v) { return o.desired[v]; });
     var fixed = vars.map(function(v) { return !!o.fixed[v]; });
-    var order = null, warm = null, weight = null, cons = null, limits = null;
-    // Places the group with every gap scaled by f: each variable lies between two heavy ones of its own
-    // at its limits (heavy rather than fixed: limits the gaps leave no room for give way). Returns the
-    // places and how far the farthest is past its limits.
-    var solve = function(f) {
-      if (m === 1) {
-        var v = vars[0], lo = limitLo(v, f), hi = limitHi(v, f);
-        if (fixed[0]) return {x: [desired[0]], over: 0};
-        // Between limits that leave no room (fixed runs a lane each side, too close), the middle.
-        return lo > hi ? {x: [0.5 * (lo + hi)], over: 0.5 * (lo - hi)} : {x: [clamp(desired[0], lo, hi)], over: 0};
-      }
-      cons = g.cons.map(function(c) { return [local.get(c[0]), local.get(c[1]), f * c[2]]; });
-      limits = [];
-      weight = fixed.map(function(fx) { return fx ? HEAVY : 1; });
-      for (var j = 0; j < m; ++j) {
-        if (fixed[j]) continue;
-        cons.push([m + limits.length, j, 0], [j, m + limits.length + 1, 0]);
-        limits.push(limitLo(vars[j], f), limitHi(vars[j], f));
-        weight.push(HEAVY, HEAVY);
-      }
-      if (!order) order = topoOrder(m + limits.length, cons);
-      warm = new Array(cons.length).fill(false);
-      var x = vpsc(desired.concat(limits), weight, cons, order, warm).slice(0, m), over = 0, q = 0;
-      for (j = 0; j < m; ++j) {
-        if (fixed[j]) continue;
-        over = Math.max(over, limits[q] - x[j], x[j] - limits[q + 1]);
-        q += 2;
-      }
-      return {x: x, over: over};
-    };
-    var f = 1, placed = solve(1);
-    if (o.shrink < 1 && placed.over > 1e-2) {
-      var least = solve(o.shrink);
-      if (least.over > 1e-2) {
-        f = o.shrink;
-        placed = least;
-      } else {
-        var fits = o.shrink, fitting = least, tooWide = 1;
-        for (var step = 0; step < 5; ++step) { // to within 1/32 of the range: a fraction of a pixel
-          var mid = 0.5 * (fits + tooWide), tried = solve(mid);
-          if (tried.over > 1e-2) tooWide = mid;
-          else {
-            fits = mid;
-            fitting = tried;
-          }
-        }
-        f = fits;
-        placed = m > 1 ? solve(f) : fitting; // the last solve sets the constraints the springs use
-      }
+    // The gaps, then the limits: each variable lies between two heavy ones of its own at its limits
+    // (heavy rather than fixed: limits the gaps leave no room for give way).
+    var cons = g.cons.map(function(c) { return [local.get(c[0]), local.get(c[1]), o.gap]; });
+    var limits = [], weight = fixed.map(function(f) { return f ? HEAVY : 1; });
+    for (j = 0; j < m; ++j) {
+      if (fixed[j]) continue;
+      cons.push([m + limits.length, j, 0], [j, m + limits.length + 1, 0]);
+      limits.push(lo[vars[j]], hi[vars[j]]);
+      weight.push(HEAVY, HEAVY);
     }
-    var x = placed.x;
-    if (o.factors) vars.forEach(function(v) { o.factors[v] = f; });
-    var k = o.stiffness, rest = o.rest;
-    var springs = m > 1 ? g.springs.map(function(c) { return [local.get(c[0]), local.get(c[1])]; }) : [];
-    // Where no spring is pressed, the springs change nothing: that is the answer.
-    if (springs.some(function(s) { return x[s[1]] - x[s[0]] < rest - 1e-3; })) {
-      var project = function(target, w) { return vpsc(target.concat(limits), w, cons, order, warm).slice(0, m); };
-      // Each step goes down the slope scaled by each variable's own curvature bound (twice its pull plus
-      // its springs, counted twice: a bound by rows, so the step never overshoots), and is projected in
-      // that metric: vpsc with those weights.
-      var scale = new Array(m).fill(1);
-      springs.forEach(function(s) { scale[s[0]] += 2 * k; scale[s[1]] += 2 * k; });
-      var metric = weight.map(function(w, j) { return j < m && !fixed[j] ? 2 * scale[j] : w; });
-      var previous = x, z = x.slice(), t = 1;
-      for (var iteration = 0; iteration < 60; ++iteration) {
-        var gradient = z.map(function(zj, j) { return 2 * (zj - desired[j]); });
-        springs.forEach(function(s) {
-          var short = rest - (z[s[1]] - z[s[0]]);
-          if (short <= 0) return;
-          gradient[s[0]] += 2 * k * short;
-          gradient[s[1]] -= 2 * k * short;
-        });
-        var next = project(z.map(function(zj, j) { return fixed[j] ? desired[j] : zj - gradient[j] / metric[j]; }), metric);
-        var t1 = 0.5 * (1 + Math.sqrt(1 + 4 * t * t)), moved = 0;
-        for (j = 0; j < m; ++j) {
-          moved = Math.max(moved, Math.abs(next[j] - previous[j]));
-          z[j] = next[j] + (t - 1) / t1 * (next[j] - previous[j]);
-        }
-        previous = next;
-        t = t1;
-        if (moved < 0.1) break;
-      }
-      x = previous;
-    }
+    var desired = vars.map(function(v) { return o.desired[v]; }).concat(limits);
+    var x = vpsc(desired, weight, cons, topoOrder(m + limits.length, cons), null);
     vars.forEach(function(v, j) { y[v] = x[j]; });
   });
   return y;
