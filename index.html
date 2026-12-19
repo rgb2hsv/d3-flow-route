@@ -125,13 +125,15 @@
 <h2 id="demo">Live demo</h2>
 <div class="demo">
   <iframe src="examples/port-graph.html" title="Interactive port graph demo" loading="lazy"></iframe>
-  <div class="bar"><span>Drag a node and let go: the wires are routed again. Drag a wire's run to route it by hand. Hover a wire or a port to highlight it.</span><a href="examples/port-graph.html" target="_blank" rel="noopener">Open full screen ↗</a></div>
+  <div class="bar"><span>Drag a node and let go: it stays pinned there, and the wires are routed again. Drag a wire's run to route it by hand. Hover a wire or a port to highlight it.</span><a href="examples/port-graph.html" target="_blank" rel="noopener">Open full screen ↗</a></div>
 </div>
 <p>Things to try:</p>
 <ul>
   <li><strong>Flow</strong> switches between a top-down graph and a left-right one, where nodes stand upright with their ports on the sides.</li>
   <li><strong>Lock stationary nodes</strong> holds every other node in place while you drag, so you see exactly what the router does with one change.</li>
+  <li><strong>Pins</strong>: a node you drag or add stays pinned where you put it, and the forces no longer move it. Hover a node and click the pin in its corner to let it go, or to pin it where it is.</li>
   <li><strong>Lane spacing</strong> sets the least gap between parallel wires, and <strong>Lane spread</strong> how far apart, in lane spacings, they spread where there is room; <strong>Settle time</strong> sets how long the layout keeps relaxing after you let go.</li>
+  <li><strong>+</strong>, at the top left of the graph, adds a step with two inputs and two outputs: click it to put one beside it, or drag from it to place one. It is pinned where it lands.</li>
   <li><strong>Drag from a port</strong> to a port of the other kind on another node to add a wire: an output connects only to an input, and an input only to an output. The ports it may connect to are outlined while you drag.</li>
   <li><strong>Click a wire or a node</strong> to select it, and Shift-, Ctrl- or Cmd-click more to add them to the selection or take them out again; click the background to clear the selection. <strong>Delete</strong>, the button or the Delete key, removes every selected node and wire, and with a node every wire to or from it.</li>
   <li><strong>Shift-drag</strong> on empty space to pan the whole graph, and <strong>scroll</strong> over it to zoom in or out about the pointer; New graph resets the view.</li>
