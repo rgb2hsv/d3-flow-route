@@ -496,6 +496,7 @@ function Router() {
   this.neighborsBuiltFor = [-1, -1];
   this.springs = [];
   this.routeKey = null;
+  this.layoutAll = false; // the next route() lays out every lane (invalidate())
   this.routeConnections = [];
 }
 
@@ -684,9 +685,11 @@ Router.prototype = {
   searchCount: function() {
     return this.searches;
   },
-  // Makes the next route() recompute even if the layout looks unchanged.
+  // Makes the next route() recompute even if the layout looks unchanged, and lay out every lane, not
+  // only those near what changed: a lane setting that changed reaches every lane.
   invalidate: function() {
     this.routeKey = null;
+    this.layoutAll = true;
     this._shortcutStart = null; // and check remembered routes for shortcuts
     return this;
   },
@@ -701,11 +704,16 @@ Router.prototype = {
   // nodes move, as long as its stubs still fit; other connections' runs keep clear of its runs.
   setUserRoute: function(connection, path) {
     this.userRoutes.set(connection, copyPath(path));
-    return this.invalidate();
+    this.routeKey = null; // route again (only what is near it) and check for shortcuts
+    this._shortcutStart = null;
+    return this;
   },
   // Lets route() route `connection` again.
   clearUserRoute: function(connection) {
-    if (this.userRoutes.delete(connection)) this.invalidate();
+    if (this.userRoutes.delete(connection)) { // its route stays until something changes
+      this.routeKey = null;
+      this._shortcutStart = null;
+    }
     return this;
   },
   hasUserRoute: function(connection) {
@@ -1055,7 +1063,8 @@ Router.prototype = {
       // beyond those takes part as fixed runs, which the others keep clear of; the rest keep their last
       // paths and lane memory.
       var incremental = this._incrementalLanes && !this._laneMotion && !this._debugSprings && !allChanged &&
-          !this.holdLayout && !catchingUp && this.lastFinal.size === connections.length;
+          !this.holdLayout && !catchingUp && !this.layoutAll && this.lastFinal.size === connections.length;
+      if (!this.holdLayout) this.layoutAll = false;
       incremental = incremental && connections.every(function(c) { return self.lastFinal.has(c); });
       if (!incremental) {
         this.separate(connections);

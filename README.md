@@ -9,7 +9,7 @@ d3-flow-route is built on [d3-force](https://github.com/d3/d3-force). It include
 
 [![A port graph laid out and routed by d3-flow-route: sources at the top, sinks at the bottom, and every wire drawn as horizontal and vertical runs between them](./examples/port-graph.png)](https://rgb2hsv.github.io/d3-flow-route/examples/port-graph.html)
 
-[Try the interactive demo](https://rgb2hsv.github.io/d3-flow-route/examples/port-graph.html) ([source](./examples/port-graph.html)). Drag nodes, drag a wire's run to reroute it by hand, hover a wire or port to highlight it, switch the flow between top-down and left-right, and tune the settle time and lane spread. The [documentation page](https://rgb2hsv.github.io/d3-flow-route/) explains how the layout and the router work, with figures and a lane playground.
+[Try the interactive demo](https://rgb2hsv.github.io/d3-flow-route/examples/port-graph.html) ([source](./examples/port-graph.html)). Drag nodes, drag a wire's run to reroute it by hand, hover a wire or port to highlight it, switch the flow between top-down and left-right, and tune the settle time, lane spacing and lane spread. The [documentation page](https://rgb2hsv.github.io/d3-flow-route/) explains how the layout and the router work, with figures and a lane playground.
 
 ## Quick start
 
@@ -102,7 +102,7 @@ For **forceSimulation**, **forceLink**, **forceManyBody**, **forceCollide**, **f
 * *router*.routeMemory(*memory*) keeps each route's bends while they still fit, so routes don't flip as nodes move (on by default).
 * *router*.shortcutPeriod(*seconds*) sets how often a remembered route with more than two bends is searched again (default 1, and after *router*.invalidate()). The new route replaces it when it is shorter by more than two border spacings, so detours the layout no longer needs don't linger. Infinity turns this off.
 * *router*.optimizePeriod(*seconds*) re-optimizes routes at most this often while the layout moves (default 0: every route).
-* *router*.invalidate() makes the next route() recompute everything. Without it, route() searches again only the connections whose ports moved or that a moved obstacle comes near, and lays out again only the lanes near them, so routing after one node moves is cheap and the wires far from it stay as they were.
+* *router*.invalidate() makes the next route() recompute everything, laying out every lane again. The lane settings (*laneSpacing*, *laneSpread*, *laneCapture*, *nodeGap* and the rest) call it when they change, so a new setting reaches every wire at the next route(). Without it, route() searches again only the connections whose ports moved or that a moved obstacle comes near, and lays out again only the lanes near them, so routing after one node moves is cheap and the wires far from it stay as they were.
 
 **Lanes**
 

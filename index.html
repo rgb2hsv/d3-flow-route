@@ -131,7 +131,7 @@
 <ul>
   <li><strong>Flow</strong> switches between a top-down graph and a left-right one, where nodes stand upright with their ports on the sides.</li>
   <li><strong>Lock stationary nodes</strong> holds every other node in place while you drag, so you see exactly what the router does with one change.</li>
-  <li><strong>Lane spread</strong> sets how far apart parallel wires spread where there is room; <strong>Settle time</strong> sets how long the layout keeps relaxing after you let go.</li>
+  <li><strong>Lane spacing</strong> sets the least gap between parallel wires, and <strong>Lane spread</strong> how far apart, in lane spacings, they spread where there is room; <strong>Settle time</strong> sets how long the layout keeps relaxing after you let go.</li>
   <li><strong>Reroute</strong> routes every wire from scratch where the nodes are now; <strong>Reheat</strong> runs the layout again.</li>
 </ul>
 
@@ -587,7 +587,7 @@ and &nbsp;lo<sub><i>i</i></sub> ≤ <i>y<sub>i</sub></i> ≤ hi<sub><i>i</i></su
   <dt>router.routeMemory(memory)</dt><dd>Keeps each route's bends while they still fit (on by default).</dd>
   <dt>router.shortcutPeriod(seconds)</dt><dd>How often a remembered route with more than two bends is searched again (default 1). Infinity turns this off.</dd>
   <dt>router.optimizePeriod(seconds)</dt><dd>Re-optimizes routes at most this often while the layout moves (default 0: every route).</dd>
-  <dt>router.invalidate()</dt><dd>Makes the next route() recompute everything. Without it, route() reroutes only what changed and what is near it.</dd>
+  <dt>router.invalidate()</dt><dd>Makes the next route() recompute everything, laying out every lane again; changing a lane setting calls it. Without it, route() reroutes only what changed and what is near it.</dd>
 </dl>
 <h4>Lanes</h4>
 <dl class="api">
