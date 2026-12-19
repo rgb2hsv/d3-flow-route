@@ -7,7 +7,7 @@ d3-flow-route is built on [d3-force](https://github.com/d3/d3-force). It include
 * **Layout forces for port graphs:** springs between ports that turn links to point down the flow, buoyancy that floats sources up and sinks down, and walls that keep nodes and their ports inside a region.
 * **An orthogonal router** that draws each link as horizontal and vertical runs around the nodes, spreads parallel runs into lanes, lets links from one port share a trunk, and keeps routes stable while the layout moves.
 
-See [examples/port-graph.html](./examples/port-graph.html) for an interactive demo. Drag nodes, drag a wire's run to reroute it by hand, hover a wire or port to highlight it, and tune the routing springs.
+See [examples/port-graph.html](./examples/port-graph.html) for an interactive demo. Drag nodes, drag a wire's run to reroute it by hand, hover a wire or port to highlight it, switch the flow between top-down and left-right, and tune the settle time and lane spread.
 
 ## Quick start
 
@@ -21,7 +21,8 @@ import {
 } from "d3-flow-route";
 
 // A node is centered at (x, y), is width × height, and has inputs input ports along its top and
-// outputs output ports along its bottom, each sticking out portLength.
+// outputs output ports along its bottom, each sticking out portLength. Give a node flow: "right" to
+// put its inputs on its left side and its outputs on its right, for a graph that reads left to right.
 const nodes = [
   {id: "a", width: 80, height: 30, inputs: 0, outputs: 2, portLength: 10},
   {id: "b", width: 80, height: 30, inputs: 1, outputs: 1, portLength: 10},
@@ -63,21 +64,23 @@ For **forceSimulation**, **forceLink**, **forceManyBody**, **forceCollide**, **f
 
 ### Ports
 
-**portPosition**(*node*, *type*, *index*) returns the [*x*, *y*] position of a node's input port (*type* "input") or output port (*type* "output") at *index*: ports are spaced evenly along the node's top (inputs) or bottom (outputs) edge, at the end of a stub *node*.portLength (default 0) long.
+**portPosition**(*node*, *type*, *index*) returns the [*x*, *y*] position of a node's input port (*type* "input") or output port (*type* "output") at *index*: ports are spaced evenly along the node's top (inputs) or bottom (outputs) edge, at the end of a stub *node*.portLength (default 0) long. When *node*.flow is "right", the data flows left to right instead: inputs are spaced down the node's left edge and outputs down its right edge.
+
+**flowsRight**(*node*) returns whether *node*.flow is "right". **flowDirection**(*node*) returns the way wires leave the node's outputs: "east" when it flows right, otherwise "south".
 
 **nodeBox**(*node*) returns the node's rectangle, {x, y, width, height}, with *x* and *y* its top-left corner.
 
-**portBox**(*node*) returns the node's rectangle extended by its port stubs: up by *node*.portLength when it has inputs, and down when it has outputs. The router uses these as obstacles, so wires keep clear of ports too.
+**portBox**(*node*) returns the node's rectangle extended by its port stubs: up by *node*.portLength when it has inputs, and down when it has outputs (left and right when it flows right). The router uses these as obstacles, so wires keep clear of ports too.
 
-**routePortLinks**(*router*, *nodes*, *links*) sets the router's obstacles to the nodes' port boxes, sets each link's *from* and *to* to its ports and its *direction* to "south", and routes the links. It returns what *router*.route returns.
+**routePortLinks**(*router*, *nodes*, *links*) sets the router's obstacles to the nodes' port boxes, sets each link's *from* and *to* to its ports and its *direction* to its source's flowDirection, and routes the links. It returns what *router*.route returns.
 
 ### Forces
 
-**forcePortLink**(*links*) is a spring between each link's ports, like [forceLink](https://d3js.org/d3-force/link) with the same *id*, *strength*, *distance* (default 30) and *iterations*. It adds a turning term: *link*.angleStrength(*strength*) (default 0.1) turns each link toward *link*.direction(*direction*) (default [0, 1], down). A distance or direction accessor that returns null keeps the link's length or heading as it is when the force is initialized.
+**forcePortLink**(*links*) is a spring between each link's ports, like [forceLink](https://d3js.org/d3-force/link) with the same *id*, *strength*, *distance* (default 30) and *iterations*. It adds a turning term: *link*.angleStrength(*strength*) (default 0.1) turns each link toward *link*.direction(*direction*) (default: the source's flow, [0, 1] down or [1, 0] right). A distance or direction accessor that returns null keeps the link's length or heading as it is when the force is initialized.
 
-**forceBuoyancy**() pulls each node along *buoyancy*.angle(*angle*) (default π/2, down) with *buoyancy*.strength(*strength*) (default 1) times the node's buoyancy: 1 sinks, 0 is neutral and −1 floats. By default a node's buoyancy is *node*.buoyancy if set; otherwise sources (no inputs) float and sinks (no outputs) sink.
+**forceBuoyancy**() pulls each node along *buoyancy*.angle(*angle*) (default null: along each node's flow, down or right) with *buoyancy*.strength(*strength*) (default 1) times the node's buoyancy: 1 sinks, 0 is neutral and −1 floats. By default a node's buoyancy is *node*.buoyancy if set; otherwise sources (no inputs) float and sinks (no outputs) sink.
 
-**forceBox**(*x0*, *y0*, *x1*, *y1*) keeps each node inside the box: its rectangle, its port stubs and *box*.margin(*margin*) (default 0) around them. Leave a margin of about two router border spacings so wires have room to pass between nodes and the walls. The walls also push nearby nodes away, falling off with the cube of the distance (*box*.strength, default 1000; *box*.distanceMin, default 10). *box*.clamp(false) keeps only the push. *box*.extent() returns [[*x0*, *y0*], [*x1*, *y1*]]. Add this force last, so it sees the velocities the other forces left.
+**forceBox**(*x0*, *y0*, *x1*, *y1*) keeps each node inside the box: its rectangle, its port stubs (on the sides its flow puts them) and *box*.margin(*margin*) (default 0) around them. Leave a margin of about two router border spacings so wires have room to pass between nodes and the walls. The walls also push nearby nodes away, falling off with the cube of the distance (*box*.strength, default 1000; *box*.distanceMin, default 10). *box*.clamp(false) keeps only the push. *box*.extent() returns [[*x0*, *y0*], [*x1*, *y1*]]. Add this force last, so it sees the velocities the other forces left.
 
 ### Router
 
@@ -104,6 +107,8 @@ For **forceSimulation**, **forceLink**, **forceManyBody**, **forceCollide**, **f
 * *router*.separateLanes(*separate*) turns lane separation on or off (on by default). Runs are centered in their channels, runs of different connections are spread into lanes, and connections from one port share a trunk (runs of connections that share no port never do).
 * *router*.laneSpacing(*spacing*) sets the minimum gap between lanes (default: the border spacing).
 * *router*.laneSpread(*factor*) spreads runs that share a channel evenly, up to this many lane spacings apart (default 2). A U-shaped run that wraps around a node stays against it.
+* Lanes are placed by solving for them, not by nudging: each run comes as close to where it wants to be (centered in its channel, or where it was) as keeping every nearby run of another connection a lane spacing away allows, within its limits. This is solved exactly with the VPSC algorithm (Dwyer, Marriott and Stuckey). Runs that never move, such as port stubs, only limit the runs beside them, so the problem breaks into small independent groups. For the even spread, one-sided springs push neighboring lanes toward *laneSpread* spacings apart against that pull, solved by accelerated projected gradient descent with VPSC as the projection. The spread is applied once, to the layout the router chose; the layouts it compares (with and without split legs, and the crowding re-search) are compared before spreading, since the lane spacing, not the spread, decides how crowded they are. Lanes come out evenly spaced and within a few percent of the spread where the channel has room, and a lane spacing apart where it has not.
+* Where a channel is too narrow for its runs a lane spacing apart, they share it: the gaps in that group shrink evenly, to no less than half a lane spacing, until the runs fit inside it (the largest gap that fits is found by bisection, each try one VPSC solve). Wires are then closer than a lane, but evenly so, instead of a lane apart in the middle and stacked on top of each other at the channel's edges. Only past half a lane spacing do the runs' hard limits win.
 * Runs along x and runs along y are spread alike. A port's leg (a path's first or last run) lies on its port's line; where a long one runs less than a lane spacing from another connection's run, it is split a border spacing out from the port, and the rest of it slides into a lane like any other run, leaving a short jog by the port. The router tries the layout without splits, with every crowded leg split, and with only the legs whose connections came out less crowded (each trial lays out only the connections near the split legs), and keeps the least crowded of these. Bends count against a layout, a quarter of a lane spacing squared each, so a split that barely helps is not worth its two bends.
 * Where runs are still less than a lane spacing apart, the connections there are searched again with those spots costly to run along (see *router*.evaluate), so a wire may take a roomier channel, and the lanes are laid out again. The new layout is kept, and its routes remembered, only when it is less crowded.
 * *router*.stableLanes(*stable*) keeps a run where it was while it still may (on by default), but never farther out around a node than the router placed it.

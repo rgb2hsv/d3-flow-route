@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import {it} from "vitest";
-import {forceBox, forceBuoyancy, forcePortLink, forceSimulation, nodeBox, orthogonalRouter, portBox, portPosition, routePortLinks} from "d3-flow-route";
+import {flowDirection, forceBox, forceBuoyancy, forcePortLink, forceSimulation, nodeBox, orthogonalRouter, portBox, portPosition, routePortLinks} from "d3-flow-route";
 
 function node(x, y, inputs, outputs) {
   return {x, y, width: 40, height: 20, inputs, outputs};
@@ -116,4 +116,58 @@ it("routePortLinks routes links between ports around the nodes", () => {
     }
   }
   assert.strictEqual(routePortLinks(router, nodes, links), false);
+});
+
+// A node whose data flows right: inputs on its left edge, outputs on its right.
+function rightward(x, y, inputs, outputs) {
+  return {x, y, width: 20, height: 40, inputs, outputs, flow: "right"};
+}
+
+it("portPosition spaces ports evenly left and right of a node flowing right", () => {
+  const n = rightward(0, 0, 2, 1);
+  assert.deepStrictEqual(portPosition(n, "input", 0), [-10, -10]);
+  assert.deepStrictEqual(portPosition(n, "input", 1), [-10, 10]);
+  assert.deepStrictEqual(portPosition(n, "output", 0), [10, 0]);
+  assert.deepStrictEqual(portPosition({...n, portLength: 5}, "output", 0), [15, 0]);
+  assert.deepStrictEqual(portBox({...n, portLength: 5}), {x: -15, y: -20, width: 30, height: 40});
+  assert.deepStrictEqual(portBox({...n, outputs: 0, portLength: 5}), {x: -15, y: -20, width: 25, height: 40});
+  assert.strictEqual(flowDirection(n), "east");
+  assert.strictEqual(flowDirection(node(0, 0, 1, 1)), "south");
+});
+
+it("routePortLinks routes links flowing right east, between the ports' sides", () => {
+  const a = {...rightward(0, 0, 0, 1), portLength: 10}, b = {...rightward(80, 60, 1, 0), portLength: 10};
+  const links = [{source: a, target: b}];
+  routePortLinks(orthogonalRouter(), [a, b], links);
+  const p = links[0].path;
+  assert.strictEqual(links[0].direction, "east");
+  assert.deepStrictEqual(p[0], portPosition(a, "output", 0));
+  assert.deepStrictEqual(p[p.length - 1], portPosition(b, "input", 0));
+  assert(p[1][1] === p[0][1] && p[1][0] > p[0][0], `leaves to the right: ${JSON.stringify(p)}`);
+  assert(p[p.length - 2][1] === p[p.length - 1][1] && p[p.length - 2][0] < p[p.length - 1][0], `enters from the left: ${JSON.stringify(p)}`);
+});
+
+it("forceBuoyancy, forcePortLink and forceBox follow a node's flow to the right", () => {
+  const source = rightward(0, 0, 0, 1), sink = rightward(0, 0, 1, 0);
+  forceSimulation([source, sink]).force("buoyancy", forceBuoyancy()).stop().tick();
+  assert(source.vx < 0 && sink.vx > 0, `${source.vx}, ${sink.vx}`);
+  assert(Math.abs(source.vy) < 1e-9 && Math.abs(sink.vy) < 1e-9);
+  // An angle set for all nodes still wins.
+  const down = rightward(0, 0, 1, 0);
+  forceSimulation([down]).force("buoyancy", forceBuoyancy().angle(Math.PI / 2)).stop().tick();
+  assert(down.vy > 0 && Math.abs(down.vx) < 1e-9);
+
+  const a = rightward(0, 0, 0, 1), b = rightward(0, 100, 1, 0);
+  forceSimulation([a, b])
+      .force("link", forcePortLink([{source: 0, target: 1}]).distance(40).angleStrength(0.2))
+      .stop()
+      .tick(300);
+  const from = portPosition(a, "output", 0), to = portPosition(b, "input", 0);
+  const dx = to[0] - from[0], dy = to[1] - from[1];
+  assert(dx > 39 && Math.abs(dy) < 3, `heading ${dx}, ${dy}`);
+
+  const nodes = [{...rightward(-500, 50, 1, 0), portLength: 8}, {...rightward(500, 50, 0, 1), portLength: 8}];
+  forceSimulation(nodes).force("box", forceBox(0, 0, 200, 100).margin(5).strength(0)).stop().tick(10);
+  assert.strictEqual(nodes[0].x, 5 + 8 + 10, "an input port left of the node keeps its stub inside");
+  assert.strictEqual(nodes[1].x, 200 - 5 - 8 - 10, "an output port right of the node keeps its stub inside");
 });

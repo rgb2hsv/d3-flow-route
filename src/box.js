@@ -4,8 +4,9 @@ import constant from "./constant.js";
 // of the distance, as from a charged wall, and pushing no harder than from distanceMin away), and no
 // node's extent may leave the box. A node's extent is its rectangle (node.width × node.height, centered
 // on it; a point when not set) with its port stubs (node.portLength above it when it has inputs, below
-// it when it has outputs), grown by the margin on every side: room for wires to pass between the node
-// and the wall. Add it last, so that it sees the velocities the other forces left.
+// it when it has outputs; left and right of it when its data flows right, node.flow "right"), grown by
+// the margin on every side: room for wires to pass between the node and the wall. Add it last, so that
+// it sees the velocities the other forces left.
 export default function(x0, y0, x1, y1) {
   var nodes,
       strength = constant(1000),
@@ -31,8 +32,13 @@ export default function(x0, y0, x1, y1) {
       // How far the node's extent reaches from its center on each side.
       left = right = (+node.width || 0) / 2 + m;
       top = bottom = (+node.height || 0) / 2 + m;
-      if ((node.inputs | 0) > 0) top += length;
-      if ((node.outputs | 0) > 0) bottom += length;
+      if (node.flow === "right") {
+        if ((node.inputs | 0) > 0) left += length;
+        if ((node.outputs | 0) > 0) right += length;
+      } else {
+        if ((node.inputs | 0) > 0) top += length;
+        if ((node.outputs | 0) > 0) bottom += length;
+      }
       s = strengths[i] * alpha;
       if (s) {
         node.vx += repel(node.x - left - x0, s) - repel(x1 - node.x - right, s);
@@ -41,7 +47,7 @@ export default function(x0, y0, x1, y1) {
       if (!clampNodes) continue;
       // Within the box (centered where it is narrower than the node), and not about to leave it.
       lo = x0 + left, hi = x1 - right;
-      if (lo > hi) lo = hi = (lo + hi) / 2;
+      if (lo > hi) lo = hi = (lo + hi) / 2; // centered where it is narrower than the node
       if (node.x < lo) node.x = lo;
       else if (node.x > hi) node.x = hi;
       if (node.x + node.vx < lo) node.vx = lo - node.x;

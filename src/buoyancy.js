@@ -3,7 +3,8 @@ import constant from "./constant.js";
 // A constant pull on each node along a direction, in proportion to its buoyancy: 1 sinks, 0 is
 // neutral, -1 floats. By default a node's buoyancy is node.buoyancy, or from its ports when that is
 // not set: a source (outputs but no inputs) floats, a sink (inputs but no outputs) sinks, and the rest
-// are neutral, so a dataflow reads from top to bottom.
+// are neutral, so a dataflow reads from top to bottom. The pull is along the way each node's data
+// flows (down, or right when node.flow is "right") unless angle() sets one for all nodes.
 function defaultBuoyancy(node) {
   if (node.buoyancy != null) return +node.buoyancy;
   var inputs = node.inputs | 0, outputs = node.outputs | 0;
@@ -14,16 +15,17 @@ export default function() {
   var nodes,
       strength = constant(1),
       buoyancy = defaultBuoyancy,
-      angle = Math.PI / 2,
+      angle = null, // null: along each node's flow
       dx = 0,
       dy = 1,
       strengths;
 
   function force(alpha) {
-    for (var i = 0, n = nodes.length, node, s; i < n; ++i) {
+    for (var i = 0, n = nodes.length, node, s, right; i < n; ++i) {
       node = nodes[i], s = strengths[i] * alpha;
-      node.vx += dx * s;
-      node.vy += dy * s;
+      right = angle == null && node.flow === "right";
+      node.vx += (angle == null ? (right ? 1 : 0) : dx) * s;
+      node.vy += (angle == null ? (right ? 0 : 1) : dy) * s;
     }
   }
 
@@ -35,6 +37,7 @@ export default function() {
   }
 
   function setAngle(_) {
+    if (_ == null) return void (angle = null);
     angle = +_;
     dx = Math.abs(Math.cos(angle)) < 1e-12 ? 0 : Math.cos(angle);
     dy = Math.abs(Math.sin(angle)) < 1e-12 ? 0 : Math.sin(angle);

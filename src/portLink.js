@@ -14,8 +14,9 @@ function find(nodeById, nodeId) {
 
 // A spring between an output port of each link's source and an input port of its target (see
 // ports.js), with an angular term that turns the link toward a direction: the springs of a dataflow
-// graph, which keep their length and their heading. A distance or direction accessor that returns null
-// keeps the link's length or heading as it is when the force is initialized.
+// graph, which keep their length and their heading. The direction is by default the way the source's
+// data flows: down, or right when its node.flow is "right". A distance or direction accessor that
+// returns null keeps the link's length or heading as it is when the force is initialized.
 export default function(links) {
   var id = index,
       strength = defaultStrength,
@@ -24,7 +25,7 @@ export default function(links) {
       distances,
       angleStrength = constant(0.1),
       angleStrengths,
-      direction = constant([0, 1]),
+      direction = defaultDirection,
       directions,
       nodes,
       count,
@@ -33,6 +34,10 @@ export default function(links) {
       iterations = 1;
 
   if (links == null) links = [];
+
+  function defaultDirection(link) {
+    return link.source.flow === "right" ? [1, 0] : [0, 1];
+  }
 
   function defaultStrength(link) {
     return 1 / Math.min(count[link.source.index], count[link.target.index]);

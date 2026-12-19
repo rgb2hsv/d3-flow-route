@@ -6,7 +6,9 @@
 // channel it can slide in, and runs of different connections that would lie on top of each other are
 // spread into lanes at least laneSpacing apart, ordered to cross as few of their neighbors' stubs as
 // possible, then spread evenly across the channel they share (laneSpread; a U-shaped run that wraps
-// round a node stays against it). A long port leg that crowds another run is split a stub out from its
+// round a node stays against it). Both placements are solved for, not nudged (placeLanes: VPSC, and
+// for the spread, springs between neighboring lanes); the spread is applied once, to the layout chosen
+// (spreadLanes). A long port leg that crowds another run is split a stub out from its
 // port so the rest of it can slide too (splitLegs), and connections still crowded are searched again
 // with those spots costly, to find roomier channels (separate). A run that was placed before keeps
 // its place where it still may (stableLanes, never further out round a node than the router put it),
@@ -1098,6 +1100,13 @@ Router.prototype = {
   // there again with those spots costly to run along (so they may take another channel), lays out the
   // lanes again and keeps that when it is less crowded. The new routes are remembered (route memory).
   separate: function(connections) {
+    this.chooseLayout(connections);
+    this.spreadLanes();
+  },
+
+  // The layout of separate() before the even spread: the trials compare layouts by crowding, which the
+  // spread does not decide, so only the one chosen is spread.
+  chooseLayout: function(connections) {
     var self = this, spacing = this.laneSpacing(), memory = [new Map(this.lastRuns[0]), new Map(this.lastRuns[1])];
     connections.forEach(function(c) { tidyPath(c.path); });
     var start = connections.map(function(c) { return copyPath(c.path); });
@@ -1134,6 +1143,122 @@ Router.prototype = {
     this.layoutScore = before.score;
     this.buildNeighbors(0);
     this.buildNeighbors(1);
+  },
+
+  // Spreads the lanes of the last layout evenly (laneSpread): neighboring lanes of runs that may spread
+  // are pushed apart toward laneSpread lane spacings by one-sided springs, against each run's pull to
+  // its desired place, within its channel (or as far out of it as the lane spacing already put it), and
+  // every pair that may conflict stays a lane apart (placeLanes): lanes spread evenly where the channel
+  // has room, and closer, never below the lane spacing, where it has not. U-shaped runs do not spread:
+  // they would leave the node they wrap round, lengthening both their legs. Runs along y go first (they
+  // set where the runs along x end). A connection the spread bends backwards or pushes into a node more
+  // goes back to where it was.
+  spreadLanes: function() {
+    var self = this, spacing = this.laneSpacing(), rest = this._laneSpread * spacing;
+    if (!(rest > spacing) || this.holdLayout) return;
+    var before = new Map(); // each moved connection's path before the spread
+    [1, 0].forEach(function(axis) {
+      var across = 1 - axis, lanes = self.laneItems[axis], n = lanes.length, i;
+      if (n === 0) return;
+      var y = lanes.map(function(lane) { return lane.target; });
+      var fixed = lanes.map(function(lane) { return lane.fixed || lane.runs.length === 0; });
+      var spreads = function(i) { return !fixed[i] && !lanes[i].uShape; };
+      var orderPair = function(c) { // with the smaller of the two lanes' gaps (a shared narrow channel)
+        var gap = Math.min(lanes[c[0]].gap, lanes[c[1]].gap);
+        return y[c[0]] < y[c[1]] || (y[c[0]] === y[c[1]] && c[0] < c[1]) ? [c[0], c[1], gap] : [c[1], c[0], gap];
+      };
+      var candidates = self.lanePairs[axis];
+      var constraints = candidates.filter(function(c) { return Math.abs(y[c[0]] - y[c[1]]) < 4 * rest; }).map(orderPair);
+      var lo = lanes.map(function(lane, i) { return fixed[i] ? lane.target : Math.min(lane.lo, lane.target); });
+      var hi = lanes.map(function(lane, i) { return fixed[i] ? lane.target : Math.max(lane.hi, lane.target); });
+      var desired = lanes.map(function(lane, i) { return fixed[i] ? lane.target : lane.desired; });
+      for (var round = 0; round < 4; ++round) {
+        // A spring joins neighboring lanes: a constrained pair of runs that spread, with no run
+        // constrained to both between them.
+        var keys = new Set(), after = [];
+        for (i = 0; i < n; ++i) after.push([]);
+        constraints.forEach(function(c) { keys.add(c[0] + "," + c[1]); after[c[0]].push(c[1]); });
+        var springs = constraints.filter(function(c) {
+          return spreads(c[0]) && spreads(c[1]) && !after[c[0]].some(function(m) { return keys.has(m + "," + c[1]); });
+        });
+        if (springs.length === 0) break;
+        var placed = placeLanes({desired: desired, lo: lo, hi: hi, fixed: fixed, constraints: constraints, gap: spacing,
+          springs: springs, rest: rest, stiffness: SPREAD_STIFFNESS});
+        for (i = 0; i < n; ++i) y[i] = fixed[i] ? lanes[i].target : clamp(placed[i], lanes[i].hardLo, lanes[i].hardHi);
+        // Spreading may have brought runs near that were not before: keep those a lane apart too (in
+        // the order they now lie; pairs already constrained keep theirs).
+        var known = new Set(constraints.map(function(c) { return Math.min(c[0], c[1]) + "," + Math.max(c[0], c[1]); }));
+        var added = false;
+        candidates.forEach(function(c) {
+          var key = Math.min(c[0], c[1]) + "," + Math.max(c[0], c[1]);
+          if (known.has(key) || Math.abs(y[c[0]] - y[c[1]]) >= 4 * rest) return;
+          constraints.push(orderPair(c));
+          added = true;
+        });
+        if (!added) break;
+      }
+      // The spread places become the lanes' targets; while lanes move (laneMotion()), stepLanes() takes
+      // them there, otherwise they go now.
+      lanes.forEach(function(lane, i) {
+        if (fixed[i] || Math.abs(y[i] - lane.target) < EPSILON) return;
+        lane.target = y[i];
+        if (!self._laneMotion) lane.shown = y[i];
+        lane.runs.forEach(function(r) {
+          if (self._laneMotion) return;
+          if (!before.has(r[0])) before.set(r[0], copyPath(r[0].path));
+          r[0].path[r[1]][across] = y[i];
+          r[0].path[r[1] + 1][across] = y[i];
+        });
+        lane.memory.forEach(function(m) {
+          var list = self.lastRuns[axis].get(m[0]);
+          if (!list || m[1] >= list.length) return;
+          list[m[1]].target = y[i];
+          if (!self._laneMotion) list[m[1]].shown = y[i];
+        });
+      });
+    });
+    before.forEach(function(old, connection) {
+      var signsBefore = segmentSigns(old), signsAfter = segmentSigns(connection.path), flipped = false;
+      for (var k = 0; k < signsBefore.length; ++k) if (signsBefore[k] * signsAfter[k] < 0) flipped = true;
+      if (flipped || self.nodeHits(connection.path) > self.nodeHits(old)) connection.path = old;
+    });
+  },
+
+  // How many times the interior segments of `path` cut into an obstacle (by more than a pixel).
+  nodeHits: function(path) {
+    var count = 0, obstacles = this.obstacleList;
+    for (var i = 1; i + 2 < path.length; ++i) {
+      var a = path[i], b = path[i + 1], near = this.obstaclesAlong(0, Math.min(a[0], b[0]), Math.max(a[0], b[0]));
+      for (var q = 0; q < near.length; ++q) {
+        if (segmentIntersectsBox(a, b, grow(obstacles[near[q]], -1))) count++;
+      }
+    }
+    return count;
+  },
+
+  // The indices of the obstacles whose extent along `axis` (0: x, 1: y) meets [lo, hi]: found in the
+  // obstacles sorted by where they start along it (made again when the obstacles change).
+  obstaclesAlong: function(axis, lo, hi) {
+    var obstacles = this.obstacleList, index = this.alongIndex;
+    if (!index || index.list !== obstacles) {
+      index = this.alongIndex = {list: obstacles, axes: [0, 1].map(function(k) {
+        var order = iota(obstacles.length).sort(function(a, b) { return boxPos(obstacles[a], k) - boxPos(obstacles[b], k); });
+        var longest = 0;
+        obstacles.forEach(function(box) { longest = Math.max(longest, boxDim(box, k)); });
+        return {order: order, starts: order.map(function(o) { return boxPos(obstacles[o], k); }), longest: longest};
+      })};
+    }
+    var ax = index.axes[axis], starts = ax.starts, from = lo - ax.longest, a = 0, b = starts.length, out = [];
+    while (a < b) { // the first that starts at or after `from`: none before it can reach lo
+      var mid = (a + b) >> 1;
+      if (starts[mid] < from) a = mid + 1;
+      else b = mid;
+    }
+    for (var j = a; j < starts.length && starts[j] <= hi; ++j) {
+      var o = ax.order[j];
+      if (starts[j] + boxDim(obstacles[o], axis) >= lo) out.push(o);
+    }
+    return out;
   },
 
   // Separates the lanes of `connections` from their routes as they are (separate()), trying split port
@@ -1706,8 +1831,9 @@ Router.prototype = {
         var zShape = leg || (farA < r.pos) !== (farB < r.pos);
         r.uShape = !zShape;
         // The obstacles beside the run. The clearance applies across only.
-        for (var o = 0; o < obstacles.length; ++o) {
-          var box = obstacles[o], o0 = boxPos(box, along), o1 = o0 + boxDim(box, along);
+        var beside = self.obstaclesAlong(along, r.a0, r.a1);
+        for (var q = 0; q < beside.length; ++q) {
+          var box = obstacles[beside[q]], o0 = boxPos(box, along), o1 = o0 + boxDim(box, along);
           if (o1 < r.a0 || o0 > r.a1) continue;
           var t0 = boxPos(box, across), u0 = t0 + boxDim(box, across), t = t0 - margin, u = u0 + margin;
           if (u0 <= r.pos) {
@@ -1897,29 +2023,29 @@ Router.prototype = {
       other.stubs.forEach(function(s) { if (s[1] < 0 && s[0] > item.a0 + EPSILON && s[0] < item.a1 - EPSILON) count++; });
       return count;
     };
-    // Pushes the pairs of `constraints` (first, second) at least `spacing` apart, each side as far as its
-    // hard bounds allow, until they settle: the lane spacing comes before the clearances.
+    // The pairs [first, second] that keep at least a lane spacing apart, second after first.
     var constraints = [];
-    var project = function() {
-      for (var sweep = 0; sweep < 200; ++sweep) {
-        var worst = 0;
-        for (var c = 0; c < constraints.length; ++c) {
-          var a = items[constraints[c][0]], b = items[constraints[c][1]];
-          var violation = a.y + spacing - b.y;
-          if (violation <= 1e-3) continue;
-          worst = Math.max(worst, violation);
-          var roomA = Math.max(a.y - a.hardLo, 0), roomB = Math.max(b.hardHi - b.y, 0);
-          var da = Math.min(0.5 * violation, roomA), db = Math.min(violation - da, roomB);
-          da = Math.min(violation - db, roomA);
-          a.y -= da;
-          b.y += db;
-        }
-        if (worst <= 1e-3) break;
-      }
+    var hardLos = items.map(function(item) { return item.hardLo; }), hardHis = items.map(function(item) { return item.hardHi; });
+    // Places every item for the constraints, as near its desired place as they allow and within lo and
+    // hi where they leave room (see placeLanes), then within its hard limits. With `shrink`, a channel
+    // too narrow for its runs a lane apart shares its room: their gaps shrink evenly, down to LEAST_GAP
+    // lane spacings, until they fit; past that (or without `shrink`) the hard limits win. Each item
+    // keeps the gap it got (item.gap). Returns the places before the hard limits.
+    var place = function(lo, hi, shrink) {
+      var factors = new Array(ni).fill(1);
+      var y = placeLanes({desired: items.map(function(item) { return item.desired; }), lo: lo, hi: hi,
+        fixed: items.map(function(item) { return item.fixed; }), constraints: constraints, gap: spacing,
+        shrink: shrink ? LEAST_GAP : 1, factors: factors});
+      items.forEach(function(item, i) {
+        item.y = clamp(y[i], item.hardLo, item.hardHi);
+        item.gap = factors[i] * spacing;
+      });
+      return y;
     };
-    var violation = function() {
+    // How far past its hard limits the lane spacing pushed the farthest item.
+    var excess = function(y) {
       var worst = 0;
-      constraints.forEach(function(c) { worst = Math.max(worst, items[c[0]].y + spacing - items[c[1]].y); });
+      items.forEach(function(item, i) { worst = Math.max(worst, item.hardLo - y[i], y[i] - item.hardHi); });
       return worst;
     };
     // Pairs that must be a lane apart, found as the lanes spread (the set only grows, so this ends).
@@ -2038,94 +2164,28 @@ Router.prototype = {
       for (k = 0; k < ni; ++k) rank[order[k]] = k;
       constraints = pairs.map(function(p) { return rank[p[0]] < rank[p[1]] ? [p[0], p[1]] : [p[1], p[0]]; });
       constraints.sort(function(a, b) { return rank[a[0]] - rank[b[0]] || rank[a[1]] - rank[b[1]]; });
-      // Relax: start every item at its desired place and push violated pairs apart.
       if (byLanes) orientByLanes();
-      items.forEach(function(item) { item.y = item.desired; });
-      project();
-      if (!byLanes && violation() > 1e-2) { // no room in that order: fall back to lanes
+      // No room in the crossing order: fall back to lanes, and where even those do not fit, share the
+      // room (smaller gaps).
+      var placed = place(hardLos, hardHis, byLanes);
+      if (!byLanes && excess(placed) > 1e-2) {
         byLanes = true;
         orientByLanes();
-        items.forEach(function(item) { item.y = item.desired; });
-        project();
+        place(hardLos, hardHis, true);
       }
     }
 
-    // Even spacing: each group of runs that share a channel is laid out on lanes spaced evenly:
-    // laneSpread lanes apart where the channel has room, closer where it has not (never below the lane
-    // spacing), centered where the group would like to be. The anchors (the hard pass's positions) are
-    // what the next layout starts from (stableLanes()).
+    // The anchors (the places before the even spread, spreadLanes()) are what the next layout starts
+    // from (stableLanes()).
     items.forEach(function(item) { item.anchor = item.y; });
-    var rest = this._laneSpread * spacing;
-    if (rest > spacing && !this.holdLayout) {
-      var orderPair = function(c) {
-        var i = c[0], j = c[1], iFirst = items[i].y < items[j].y || (items[i].y === items[j].y && i < j);
-        return iFirst ? [i, j] : [j, i];
-      };
-      constraints = candidates.filter(function(c) { return Math.abs(items[c[0]].y - items[c[1]].y) < 4 * rest; }).map(orderPair);
-      // Groups: movable runs that may conflict and whose channels overlap, linked transitively. U-shaped
-      // runs stay out: spread, they would leave the node they wrap round, lengthening both their legs.
-      var spreads = function(item) { return !item.fixed && !item.uShape; };
-      var group = iota(ni);
-      candidates.forEach(function(c) {
-        var a = items[c[0]], b = items[c[1]];
-        if (!spreads(a) || !spreads(b)) return;
-        if (Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) > 0) unite(group, c[0], c[1]);
-      });
-      var groups = new Array(ni);
-      for (i = 0; i < ni; ++i) groups[i] = [];
-      for (i = 0; i < ni; ++i) if (spreads(items[i])) groups[find(group, i)].push(i);
-      groups.forEach(function(list) {
-        if (list.length < 2) return; // a lone run keeps its place (centered, or where it was)
-        list.sort(function(a, b) { return items[a].y - items[b].y || a - b; });
-        // Lanes: one past the highest lane of any earlier run it may conflict with.
-        var lane = new Array(list.length).fill(0), lanes = 1, k, m;
-        for (k = 0; k < list.length; ++k) {
-          for (m = 0; m < k; ++m) if (mayConflict(items[list[m]], items[list[k]])) lane[k] = Math.max(lane[k], lane[m] + 1);
-          lanes = Math.max(lanes, lane[k] + 1);
-        }
-        if (lanes < 2) return;
-        // The channel: what the runs share, or what any of them has when that is too small.
-        var lo = -INF, hi = INF, center = 0;
-        list.forEach(function(i) {
-          lo = Math.max(lo, items[i].lo);
-          hi = Math.min(hi, items[i].hi);
-          center += items[i].desired;
-        });
-        center /= list.length;
-        if (hi - lo < (lanes - 1) * spacing) {
-          lo = INF;
-          hi = -INF;
-          list.forEach(function(i) {
-            lo = Math.min(lo, items[i].lo);
-            hi = Math.max(hi, items[i].hi);
-          });
-        }
-        // As if neighboring lanes were joined by like springs, the outer ones held at the walls: even
-        // gaps of the channel, but no wider than the rest length and no narrower than the lane spacing.
-        var gap = clamp((hi - lo) / (lanes - 1), spacing, rest), span = gap * (lanes - 1);
-        var first = center - 0.5 * span;
-        first = Math.min(first, hi - span); // keep the group inside its channel where it fits
-        first = Math.max(first, lo);
-        for (k = 0; k < list.length; ++k) {
-          var item = items[list[k]];
-          item.y = clamp(first + gap * lane[k], item.lo, item.hi);
-        }
-      });
-      // Spreading may have brought runs near that were not before: keep those a lane apart too (in the
-      // order they now lie; pairs already constrained keep theirs).
-      var known = new Set(constraints.map(function(c) { return Math.min(c[0], c[1]) + "," + Math.max(c[0], c[1]); }));
-      candidates.forEach(function(c) {
-        if (known.has(c[0] + "," + c[1]) || Math.abs(items[c[0]].y - items[c[1]].y) >= 4 * rest) return;
-        constraints.push(orderPair(c));
-      });
-      project(); // a run's own limits may have squeezed a pair below the hard spacing
-    }
 
     // Motion: item.y is now each item's target. Where the runs are shown comes from the last layout (and
     // the steps since, stepLanes()) when they move over time; otherwise they go straight there.
     var lanes = items.map(function(item) {
       var lane = {runs: [], memory: [], target: item.y, shown: item.y, velocity: 0, hardLo: item.hardLo, hardHi: item.hardHi,
         a0: item.a0, a1: item.a1, nearRuns: null, nearNodes: null, fixed: item.fixed,
+        lo: item.lo, hi: item.hi, desired: item.desired, uShape: item.uShape, // for spreadLanes()
+        gap: item.gap === undefined ? spacing : item.gap, // how far it keeps from conflicting runs
         owners: item.runs.map(function(ri) { return runs[ri].connection; })}; // fixed runs' too
       if (item.fixed || !self._laneMotion) return lane;
       var shown = 0, velocity = 0, all = true;
@@ -2163,20 +2223,11 @@ Router.prototype = {
         r.connection.path[r.index + 1][across] = item.y;
       });
     });
-    var hits = function(p) {
-      var count = 0;
-      for (var i = 1; i + 2 < p.length; ++i) {
-        for (var o = 0; o < obstacles.length; ++o) {
-          if (segmentIntersectsBox(p[i], p[i + 1], grow(obstacles[o], -1))) count++;
-        }
-      }
-      return count;
-    };
     var reverted = new Set();
     prior.forEach(function(old, connection) {
       var signsBefore = segmentSigns(old), signsAfter = segmentSigns(connection.path), flipped = false;
       for (var k = 0; k < signsBefore.length; ++k) if (signsBefore[k] * signsAfter[k] < 0) flipped = true;
-      if (flipped || hits(connection.path) > hits(old)) {
+      if (flipped || self.nodeHits(connection.path) > self.nodeHits(old)) {
         connection.path = old;
         reverted.add(connection);
       }
@@ -2221,7 +2272,301 @@ Router.prototype = {
   }
 };
 
-// Keeps the shown places of `items` a lane apart for every pair (ordered by where they are shown,
+// Lane placement. Each run's place across is a variable; the router asks for every variable to be as
+// near its desired place as may be, every constrained pair a lane apart, and each variable within its
+// limits: a small quadratic program, solved exactly below.
+
+var HEAVY = 1e6; // the weight of a variable that should not move
+var SPREAD_STIFFNESS = 30; // the spreading springs' strength, against the pull of 1 to a desired place
+var LEAST_GAP = 0.5; // how far a channel too narrow for its runs may shrink their gaps, as a fraction of the lane spacing
+
+// The places y nearest the desired ones (minimizing Σ weight·(y − desired)²) with y[right] − y[left] ≥ gap
+// for each constraint [left, right, gap]: VPSC (Dwyer, Marriott and Stuckey, "Fast node overlap
+// removal", 2005). `order` lists the variables so that every constraint goes forward in it. Variables
+// held together by tight constraints form blocks that move as one, each to its best place; a block is
+// split where it holds a part in that would rather move off (a negative Lagrange multiplier), until no
+// block does. `warm`, if given, marks the constraints that were tight in a like problem: the blocks
+// start from those, and it is left marking the ones tight now.
+function vpsc(desired, weight, cons, order, warm) {
+  var n = desired.length, m = cons.length, i, k;
+  var ins = [], outs = [], block = new Array(n), offset = new Array(n).fill(0);
+  var active = new Array(m).fill(false), lm = new Array(m).fill(0);
+  for (i = 0; i < n; ++i) {
+    ins.push([]);
+    outs.push([]);
+    block[i] = {vars: [i], posn: desired[i], sum: weight[i], at: weight[i] * desired[i]};
+  }
+  for (k = 0; k < m; ++k) {
+    outs[cons[k][0]].push(k);
+    ins[cons[k][1]].push(k);
+  }
+  var posn = function(v) { return block[v].posn + offset[v]; };
+  // A block's best place: Σ weight·(desired − offset) / Σ weight over its variables.
+  var update = function(b) {
+    var sum = 0, at = 0;
+    b.vars.forEach(function(v) { sum += weight[v]; at += weight[v] * (desired[v] - offset[v]); });
+    b.sum = sum;
+    b.at = at;
+    b.posn = at / sum;
+  };
+  var violation = function(k) { return posn(cons[k][0]) + cons[k][2] - posn(cons[k][1]); };
+  // Joins v's block to the block across v's most violated incoming constraint, while there is one.
+  var mergeAt = function(v) {
+    var list = ins[v];
+    for (;;) {
+      var best = -1, most = 1e-9;
+      for (var q = 0; q < list.length; ++q) {
+        var c = list[q];
+        if (active[c] || block[cons[c][0]] === block[v]) continue;
+        var x = violation(c);
+        if (x > most) most = x, best = c;
+      }
+      if (best < 0) return;
+      merge(best);
+    }
+  };
+  var satisfied = function() {
+    for (var k = 0; k < m; ++k) {
+      if (!active[k] && block[cons[k][0]] !== block[cons[k][1]] && violation(k) > 1e-6) return false;
+    }
+    return true;
+  };
+  var satisfy = function() {
+    for (var pass = 0; pass < n + 2; ++pass) {
+      order.forEach(mergeAt);
+      if (satisfied()) return;
+    }
+  };
+  // The Lagrange multipliers of the active constraints of v's block, through the tree they form.
+  var dfdv = function(v, via) {
+    var d = weight[v] * (posn(v) - desired[v]);
+    outs[v].forEach(function(k) { if (active[k] && k !== via) { lm[k] = dfdv(cons[k][1], k); d += lm[k]; } });
+    ins[v].forEach(function(k) { if (active[k] && k !== via) { lm[k] = -dfdv(cons[k][0], k); d -= lm[k]; } });
+    return d;
+  };
+  // Joins the blocks across constraint k, which becomes tight.
+  var merge = function(k) {
+    var l = cons[k][0], r = cons[k][1], from = block[l], into = block[r], shift = offset[r] - cons[k][2] - offset[l];
+    if (from.vars.length > into.vars.length) from = block[r], into = block[l], shift = -shift; // move the smaller
+    from.vars.forEach(function(u) {
+      offset[u] += shift;
+      block[u] = into;
+      into.vars.push(u);
+      into.sum += weight[u];
+      into.at += weight[u] * (desired[u] - offset[u]);
+    });
+    into.posn = into.at / into.sum;
+    active[k] = true;
+  };
+  if (warm) for (k = 0; k < m; ++k) if (warm[k] && block[cons[k][0]] !== block[cons[k][1]]) merge(k);
+  satisfy();
+  for (var iteration = 0; iteration < 4 * n + 10; ++iteration) {
+    // Each block splits at its most negative multiplier, if it has one.
+    var seen = new Set(), splits = [];
+    order.forEach(function(v) {
+      var b = block[v];
+      if (seen.has(b)) return;
+      seen.add(b);
+      dfdv(b.vars[0], -1);
+      var split = -1, least = -1e-6;
+      b.vars.forEach(function(u) { ins[u].forEach(function(c) { if (active[c] && lm[c] < least) least = lm[c], split = c; }); });
+      if (split >= 0) splits.push(split);
+    });
+    if (!splits.length) break;
+    splits.forEach(function(split) {
+      active[split] = false;
+      var old = block[cons[split][0]], left = {vars: [], posn: 0, sum: 0, at: 0}, stack = [cons[split][0]];
+      while (stack.length) {
+        var v = stack.pop();
+        if (block[v] !== old) continue;
+        block[v] = left;
+        left.vars.push(v);
+        outs[v].forEach(function(c) { if (active[c]) stack.push(cons[c][1]); });
+        ins[v].forEach(function(c) { if (active[c]) stack.push(cons[c][0]); });
+      }
+      old.vars = old.vars.filter(function(v) { return block[v] === old; });
+      update(left);
+      update(old);
+    });
+    satisfy();
+  }
+  if (warm) for (k = 0; k < m; ++k) warm[k] = active[k];
+  var y = new Array(n);
+  for (i = 0; i < n; ++i) y[i] = posn(i);
+  // A safety net for rounding: any constraint still short is pushed out, half each way.
+  for (var sweep = 0; sweep < 20; ++sweep) {
+    var worst = 0;
+    for (k = 0; k < m; ++k) {
+      var short = y[cons[k][0]] + cons[k][2] - y[cons[k][1]];
+      if (short <= 1e-6) continue;
+      worst = Math.max(worst, short);
+      y[cons[k][0]] -= 0.5 * short;
+      y[cons[k][1]] += 0.5 * short;
+    }
+    if (worst <= 1e-6) break;
+  }
+  return y;
+}
+
+// An order of n variables in which every constraint [left, right] goes forward (any left over by a
+// cycle come last).
+function topoOrder(n, cons) {
+  var indegree = new Array(n).fill(0), outs = [], order = [], i;
+  for (i = 0; i < n; ++i) outs.push([]);
+  cons.forEach(function(c) { outs[c[0]].push(c[1]); indegree[c[1]]++; });
+  for (i = 0; i < n; ++i) if (indegree[i] === 0) order.push(i);
+  for (var h = 0; h < order.length; ++h) {
+    outs[order[h]].forEach(function(j) { if (--indegree[j] === 0) order.push(j); });
+  }
+  if (order.length < n) {
+    var placed = new Set(order);
+    for (i = 0; i < n; ++i) if (!placed.has(i)) order.push(i);
+  }
+  return order;
+}
+
+// Places lanes: o.desired, o.lo, o.hi and o.fixed give each variable's desired place, limits and
+// whether it may move; each pair [first, second] of o.constraints keeps second at least a gap after
+// first (its third element, or o.gap; they must not form a cycle). Each variable comes as near its
+// desired place as that allows, within its limits where the gaps leave room. Where they do not, with
+// o.shrink (a fraction below 1) the gaps of that group shrink evenly, to no less than that fraction of
+// themselves, until it fits (the largest that does, found by bisection); past that, or without
+// o.shrink, the gaps win. o.factors, if given, gets each variable's gap fraction. With o.springs,
+// pairs [first, second] are also pushed apart toward o.rest by one-sided springs of strength
+// o.stiffness: an even spread of the lanes where the channel has room. The groups of variables linked
+// by constraints are placed apart: without springs, exactly in one step (vpsc), and with them by
+// accelerated projected gradient descent, each step projected back onto the constraints with vpsc.
+// Returns the places.
+function placeLanes(o) {
+  var n = o.desired.length, y = new Array(n), group = iota(n), groups = new Map(), i;
+  // A fixed variable never moves, so a gap to it is only a limit on the other: the groups do not join
+  // through it (fixed runs, such as port stubs, would otherwise chain most of a layout into one group).
+  var below = [], above = [], constraints = []; // per variable, the fixed places [place, gap] each side
+  for (i = 0; i < n; ++i) {
+    below.push([]);
+    above.push([]);
+  }
+  o.constraints.forEach(function(c) {
+    var a = c[0], b = c[1], gap = c.length > 2 ? c[2] : o.gap;
+    if (o.fixed[a] && o.fixed[b]) return;
+    if (o.fixed[a]) below[b].push([o.desired[a], gap]);
+    else if (o.fixed[b]) above[a].push([o.desired[b], gap]);
+    else constraints.push([a, b, gap]);
+  });
+  // A variable's limits with every gap scaled by f.
+  var limitLo = function(v, f) {
+    var l = o.lo[v];
+    below[v].forEach(function(p) { l = Math.max(l, p[0] + f * p[1]); });
+    return l;
+  };
+  var limitHi = function(v, f) {
+    var h = o.hi[v];
+    above[v].forEach(function(p) { h = Math.min(h, p[0] - f * p[1]); });
+    return h;
+  };
+  constraints.forEach(function(c) { unite(group, c[0], c[1]); });
+  for (i = 0; i < n; ++i) {
+    var root = find(group, i);
+    if (!groups.has(root)) groups.set(root, {vars: [], cons: [], springs: []});
+    groups.get(root).vars.push(i);
+  }
+  constraints.forEach(function(c) { groups.get(find(group, c[0])).cons.push(c); });
+  (o.springs || []).forEach(function(c) { groups.get(find(group, c[0])).springs.push(c); });
+  groups.forEach(function(g) {
+    var vars = g.vars, m = vars.length, local = new Map(), j;
+    vars.forEach(function(v, j) { local.set(v, j); });
+    var desired = vars.map(function(v) { return o.desired[v]; });
+    var fixed = vars.map(function(v) { return !!o.fixed[v]; });
+    var order = null, warm = null, weight = null, cons = null, limits = null;
+    // Places the group with every gap scaled by f: each variable lies between two heavy ones of its own
+    // at its limits (heavy rather than fixed: limits the gaps leave no room for give way). Returns the
+    // places and how far the farthest is past its limits.
+    var solve = function(f) {
+      if (m === 1) {
+        var v = vars[0], lo = limitLo(v, f), hi = limitHi(v, f);
+        if (fixed[0]) return {x: [desired[0]], over: 0};
+        // Between limits that leave no room (fixed runs a lane each side, too close), the middle.
+        return lo > hi ? {x: [0.5 * (lo + hi)], over: 0.5 * (lo - hi)} : {x: [clamp(desired[0], lo, hi)], over: 0};
+      }
+      cons = g.cons.map(function(c) { return [local.get(c[0]), local.get(c[1]), f * c[2]]; });
+      limits = [];
+      weight = fixed.map(function(fx) { return fx ? HEAVY : 1; });
+      for (var j = 0; j < m; ++j) {
+        if (fixed[j]) continue;
+        cons.push([m + limits.length, j, 0], [j, m + limits.length + 1, 0]);
+        limits.push(limitLo(vars[j], f), limitHi(vars[j], f));
+        weight.push(HEAVY, HEAVY);
+      }
+      if (!order) order = topoOrder(m + limits.length, cons);
+      warm = new Array(cons.length).fill(false);
+      var x = vpsc(desired.concat(limits), weight, cons, order, warm).slice(0, m), over = 0, q = 0;
+      for (j = 0; j < m; ++j) {
+        if (fixed[j]) continue;
+        over = Math.max(over, limits[q] - x[j], x[j] - limits[q + 1]);
+        q += 2;
+      }
+      return {x: x, over: over};
+    };
+    var f = 1, placed = solve(1);
+    if (o.shrink < 1 && placed.over > 1e-2) {
+      var least = solve(o.shrink);
+      if (least.over > 1e-2) {
+        f = o.shrink;
+        placed = least;
+      } else {
+        var fits = o.shrink, fitting = least, tooWide = 1;
+        for (var step = 0; step < 5; ++step) { // to within 1/32 of the range: a fraction of a pixel
+          var mid = 0.5 * (fits + tooWide), tried = solve(mid);
+          if (tried.over > 1e-2) tooWide = mid;
+          else {
+            fits = mid;
+            fitting = tried;
+          }
+        }
+        f = fits;
+        placed = m > 1 ? solve(f) : fitting; // the last solve sets the constraints the springs use
+      }
+    }
+    var x = placed.x;
+    if (o.factors) vars.forEach(function(v) { o.factors[v] = f; });
+    var k = o.stiffness, rest = o.rest;
+    var springs = m > 1 ? g.springs.map(function(c) { return [local.get(c[0]), local.get(c[1])]; }) : [];
+    // Where no spring is pressed, the springs change nothing: that is the answer.
+    if (springs.some(function(s) { return x[s[1]] - x[s[0]] < rest - 1e-3; })) {
+      var project = function(target, w) { return vpsc(target.concat(limits), w, cons, order, warm).slice(0, m); };
+      // Each step goes down the slope scaled by each variable's own curvature bound (twice its pull plus
+      // its springs, counted twice: a bound by rows, so the step never overshoots), and is projected in
+      // that metric: vpsc with those weights.
+      var scale = new Array(m).fill(1);
+      springs.forEach(function(s) { scale[s[0]] += 2 * k; scale[s[1]] += 2 * k; });
+      var metric = weight.map(function(w, j) { return j < m && !fixed[j] ? 2 * scale[j] : w; });
+      var previous = x, z = x.slice(), t = 1;
+      for (var iteration = 0; iteration < 60; ++iteration) {
+        var gradient = z.map(function(zj, j) { return 2 * (zj - desired[j]); });
+        springs.forEach(function(s) {
+          var short = rest - (z[s[1]] - z[s[0]]);
+          if (short <= 0) return;
+          gradient[s[0]] += 2 * k * short;
+          gradient[s[1]] -= 2 * k * short;
+        });
+        var next = project(z.map(function(zj, j) { return fixed[j] ? desired[j] : zj - gradient[j] / metric[j]; }), metric);
+        var t1 = 0.5 * (1 + Math.sqrt(1 + 4 * t * t)), moved = 0;
+        for (j = 0; j < m; ++j) {
+          moved = Math.max(moved, Math.abs(next[j] - previous[j]));
+          z[j] = next[j] + (t - 1) / t1 * (next[j] - previous[j]);
+        }
+        previous = next;
+        t = t1;
+        if (moved < 0.1) break;
+      }
+      x = previous;
+    }
+    vars.forEach(function(v, j) { y[v] = x[j]; });
+  });
+  return y;
+}
+
+// Keeps the shown places of `items` a lane apart (or the smaller gap either keeps) for every pair (ordered by where they are shown,
 // except pairs whose targets lie the other way round, which may pass), within their hard limits.
 function projectShown(items, pairs, spacing) {
   for (var sweep = 0; sweep < 200; ++sweep) {
@@ -2233,7 +2578,8 @@ function projectShown(items, pairs, spacing) {
       if (shownOrder < 0 || (shownOrder === 0 && targetOrder < 0)) {
         var t = i; i = j; j = t;
       }
-      var a = items[i], b = items[j], violation = a.shown + spacing - b.shown;
+      var a = items[i], b = items[j], gap = Math.min(a.gap === undefined ? spacing : a.gap, b.gap === undefined ? spacing : b.gap);
+      var violation = a.shown + gap - b.shown;
       if (violation <= 1e-3) continue;
       worst = Math.max(worst, violation);
       var roomA = Math.max(a.shown - a.hardLo, 0), roomB = Math.max(b.hardHi - b.shown, 0);

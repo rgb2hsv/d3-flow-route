@@ -28,20 +28,17 @@
   .port.focus { stroke: var(--focus); stroke-width: 1.5; }
   .port-hit { fill: transparent; cursor: pointer; }
   /* A solid light orange band with darker orange dots along it. */
-  .spring { stroke-width: 3; stroke-linecap: round; }
-  .spring.base { stroke: #ffcf9e; }
-  .spring.dots { stroke: #e06c00; stroke-dasharray: 0 6; }
   .bounds { fill: none; stroke: var(--muted); stroke-dasharray: 4 4; }
 </style>
 <header>
   <button id="shuffle">New graph</button>
   <button id="reheat">Reheat</button>
   <button id="reroute" title="Route every wire again where the nodes are now">Reroute</button>
-  <label><input type="checkbox" id="springs"> Show routing springs</label>
-  <label title="While a node is dragged, every other node stays where it is"><input type="checkbox" id="lock"> Lock other nodes</label>
+  <label title="Which way data flows through the graph">Flow <select id="flow"><option value="down">Top-down</option><option value="right">Left-right</option></select></label>
+  <label title="While a node is dragged, every other node stays where it is"><input type="checkbox" id="lock"> Lock stationary nodes</label>
   <label><input type="checkbox" id="dark"> Dark mode</label>
   <span id="status"></span>
-  <span style="color: var(--muted)">Drag a node to move it (it stays pinned; with Lock other nodes, nothing else moves); wires are routed again when you let go; drag a wire's run to reroute it by hand; double-click a node to unpin it.</span>
+  <span style="color: var(--muted)">Drag a node to move it (it stays pinned; with Lock stationary nodes, nothing else moves); wires are routed again when you let go; drag a wire's run to reroute it by hand; double-click a node to unpin it.</span>
 </header>
 <div id="tuning" title="How the router spreads the wires' runs"></div>
 <svg id="svg"></svg>
@@ -74,8 +71,9 @@ function makeGraph() {
     for (let i = 0; i < count; ++i) {
       const inputs = layer === 0 ? 0 : 1 + Math.floor(random() * 3);
       const outputs = layer === layers.length - 1 ? 0 : 1 + Math.floor(random() * 3);
-      nodes.push({id: nodes.length, layer, inputs, outputs, width: 28 * Math.max(inputs, outputs, 2) + 20, height: 34, portLength: 13, portGap: 3,
-        name: layer === 0 ? `Source ${i + 1}` : layer === layers.length - 1 ? `Sink ${i + 1}` : "step"});
+      // `long` along the ports' edges, `short` across: wide and low flowing down, narrow and tall flowing right.
+      nodes.push(orient({id: nodes.length, layer, inputs, outputs, long: 28 * Math.max(inputs, outputs, 2) + 20, short: 34, portLength: 13, portGap: 3,
+        name: layer === 0 ? `Source ${i + 1}` : layer === layers.length - 1 ? `Sink ${i + 1}` : "step"}));
     }
   });
   const fed = new Map(); // links from each output port, by "node:port"
@@ -110,9 +108,18 @@ function makeGraph() {
 }
 
 let nodes, links, simulation, router, box;
+// Which way data flows: "down" (inputs on top, outputs below) or "right" (inputs left, outputs right;
+// the nodes stand upright, their labels turned to read upward). See node.flow in ports.js.
+let flow = "down";
+function orient(n) {
+  n.flow = flow;
+  n.width = flow === "right" ? n.short : n.long;
+  n.height = flow === "right" ? n.long : n.short;
+  return n;
+}
 // Whether the user is changing the graph (dragging a node): meanwhile every wire is drawn dotted.
 let editing = false;
-const layer = {bounds: el("rect", {class: "bounds"}, svg), links: el("g", {}, svg), springs: el("g", {}, svg), nodes: el("g", {}, svg)};
+const layer = {bounds: el("rect", {class: "bounds"}, svg), links: el("g", {}, svg), nodes: el("g", {}, svg)};
 
 function bounds() {
   const r = svg.getBoundingClientRect();
@@ -122,19 +129,26 @@ function bounds() {
 function start() {
   ({nodes, links} = makeGraph());
   const [[x0, y0], [x1, y1]] = bounds();
-  // Spread over the whole box to start: across at random, and down by layer (each in its own band).
+  // Spread over the whole box to start: across at random, and along the flow by layer (each in its own
+  // band).
   const depth = Math.max(...nodes.map(n => n.layer)) + 1;
   nodes.forEach(n => {
-    n.x = x0 + (x1 - x0) * (0.05 + 0.9 * random());
-    n.y = y0 + (y1 - y0) * (0.05 + 0.9 * (n.layer + 0.2 + 0.6 * random()) / depth);
+    const across = 0.05 + 0.9 * random(), along = 0.05 + 0.9 * (n.layer + 0.2 + 0.6 * random()) / depth;
+    n.x = x0 + (x1 - x0) * (flow === "right" ? along : across);
+    n.y = y0 + (y1 - y0) * (flow === "right" ? across : along);
   });
-  router = orthogonalRouter().borderSpacing(10).debugSprings(document.getElementById("springs").checked);
+  router = orthogonalRouter().borderSpacing(10);
   applyTuning();
   // Nodes and their ports keep two clearances from the walls, so wires can pass between them; the
   // router keeps wires inside the same region.
   box = forceBox(x0, y0, x1, y1).margin(2 * router.borderSpacing());
   router.bounds(box.extent());
   endRelax();
+  layout();
+}
+
+// Makes the simulation for the nodes where they are, runs it to rest without drawing, and routes once.
+function layout() {
   if (simulation) simulation.stop();
   simulation = forceSimulation(nodes)
       .force("charge", forceManyBody().strength(-1200))
@@ -204,20 +218,22 @@ function near(a, b) {
 
 // Down from the output port and up into the input port, with one bend in between, or, when the input
 // is not far enough below, across between the two nodes and back.
-function placeholder([x0, y0], [x1, y1]) {
-  const s = router.borderSpacing();
+function placeholder(from, to) {
+  // Worked out flowing down; flowing right, the same with x and y swapped.
+  const t = flow === "right" ? p => [p[1], p[0]] : p => p;
+  const [x0, y0] = t(from), [x1, y1] = t(to), s = router.borderSpacing();
   if (y1 - y0 >= 2 * s) {
     const ym = (y0 + y1) / 2;
-    return [[x0, y0], [x0, ym], [x1, ym], [x1, y1]];
+    return [[x0, y0], [x0, ym], [x1, ym], [x1, y1]].map(t);
   }
   const xm = (x0 + x1) / 2;
-  return [[x0, y0], [x0, y0 + s], [xm, y0 + s], [xm, y1 - s], [x1, y1 - s], [x1, y1]];
+  return [[x0, y0], [x0, y0 + s], [xm, y0 + s], [xm, y1 - s], [x1, y1 - s], [x1, y1]].map(t);
 }
 
 function buildNodes() {
   layer.nodes.replaceChildren();
-  layer.links.replaceChildren(); // a new graph's wires make their elements as they are first drawn
-  drawnSprings = null;
+  layer.links.replaceChildren(); // the wires make their elements again as they are first drawn
+  for (const l of links) l.wire = null;
   for (const n of nodes) {
     // Sources (outputs only) and sinks (inputs only) are colored apart from the steps between them.
     const role = n.inputs === 0 ? " source" : n.outputs === 0 ? " sink" : "";
@@ -225,21 +241,26 @@ function buildNodes() {
     n.dom = g;
     n.portDom = {input: [], output: []};
     el("rect", {class: "body", x: -n.width / 2, y: -n.height / 2, width: n.width, height: n.height}, g);
+    // Ports are drawn flowing down; flowing right, `t` turns each point a quarter turn ([x, y] to
+    // [y, x]: down becomes right, and across stays across).
+    const right = n.flow === "right", t = right ? ([a, b]) => [b, a] : p => p;
     for (let i = 0; i < n.inputs; ++i) {
-      const [x, y] = portPosition({...n, x: 0, y: 0}, "input", i);
-      // A circle a little above the top edge; wires meet its top.
-      const r = (n.portLength - n.portGap) / 2;
-      n.portDom.input.push(el("circle", {class: "port in", cx: x, cy: y + r, r}, g));
-      el("circle", {class: "port-hit", cx: x, cy: y + r, r: 8}, g).__port = {node: n, type: "input", index: i};
+      const [x, y] = t(portPosition({...n, x: 0, y: 0}, "input", i));
+      // A circle a little before the edge the inputs are on; wires meet its outer side.
+      const r = (n.portLength - n.portGap) / 2, [cx, cy] = t([x, y + r]);
+      n.portDom.input.push(el("circle", {class: "port in", cx, cy, r}, g));
+      el("circle", {class: "port-hit", cx, cy, r: 8}, g).__port = {node: n, type: "input", index: i};
     }
     for (let i = 0; i < n.outputs; ++i) {
-      const [x, y] = portPosition({...n, x: 0, y: 0}, "output", i);
-      // A triangle a little below the bottom edge, pointing down the flow; wires leave its tip.
-      const h = n.portLength - n.portGap, w = h * 0.7;
-      n.portDom.output.push(el("path", {class: "port out", d: `M${x - w},${y - h}L${x + w},${y - h}L${x},${y}Z`}, g));
-      el("circle", {class: "port-hit", cx: x, cy: y - h / 2, r: 8}, g).__port = {node: n, type: "output", index: i};
+      const [x, y] = t(portPosition({...n, x: 0, y: 0}, "output", i));
+      // A triangle a little past the edge the outputs are on, pointing along the flow; wires leave its tip.
+      const h = n.portLength - n.portGap, w = h * 0.7, corners = [[x - w, y - h], [x + w, y - h], [x, y]].map(t);
+      n.portDom.output.push(el("path", {class: "port out", d: "M" + corners.join("L") + "Z"}, g));
+      const [hx, hy] = t([x, y - h / 2]);
+      el("circle", {class: "port-hit", cx: hx, cy: hy, r: 8}, g).__port = {node: n, type: "output", index: i};
     }
-    el("text", {}, g).textContent = n.name;
+    // Upright nodes have their labels turned to read upward.
+    el("text", right ? {transform: "rotate(-90)"} : {}, g).textContent = n.name;
     dragNode(g, n);
   }
 }
@@ -285,32 +306,7 @@ function draw() {
     w.cls = cls;
   }
   updateFocus();
-  // The springs belong to the last routing; while wires wait to be routed again they are hidden. They
-  // are drawn again only when the router has new ones.
-  const springs = links.some(l => l.shown) ? NO_SPRINGS : router.springList();
-  if (springs !== drawnSprings) drawSprings(springs);
   document.getElementById("status").textContent = `alpha ${simulation.alpha().toFixed(3)} · searches ${router.searchCount()}`;
-}
-
-const NO_SPRINGS = [];
-let drawnSprings = null;
-function drawSprings(springs) {
-  drawnSprings = springs;
-  layer.springs.replaceChildren();
-  for (const s of springs) {
-    // The router sees each node with its ports' stubs; a node spring reaches on to the node's rectangle.
-    // One beside the ports' band only (a run passing a node's ports from the side) has no edge to end on.
-    const to = s.to.slice();
-    if (s.kind === "node" && s.obstacle < nodes.length) {
-      const b = nodeBox(nodes[s.obstacle]), k = s.from[0] === s.to[0] ? 1 : 0, along = 1 - k;
-      const lo = [b.x, b.y], hi = [b.x + b.width, b.y + b.height];
-      if (s.from[along] < lo[along] || s.from[along] > hi[along]) continue;
-      to[k] = Math.min(Math.max(to[k], lo[k]), hi[k]);
-    }
-    for (const part of ["base", "dots"]) {
-      el("line", {class: `spring ${part} ${s.kind}`, x1: s.from[0], y1: s.from[1], x2: to[0], y2: to[1]}, layer.springs);
-    }
-  }
 }
 
 // The wires under the pointer are focused: the wire itself, or every wire leaving or entering the port
@@ -348,7 +344,7 @@ function pointer(event) {
   return [event.clientX - r.left, event.clientY - r.top];
 }
 
-// While a node is dragged the layout's forces run (with "Lock other nodes", every other node is pinned
+// While a node is dragged the layout's forces run (with "Lock stationary nodes", every other node is pinned
 // where it is, so only the dragged node and its wires move). On release the wires are routed again;
 // then, unless locked, the forces run on for relaxSeconds (relax) and the wires are routed once more.
 function dragNode(g, n) {
@@ -452,9 +448,26 @@ for (const t of tuning) {
 }
 document.getElementById("dark").onchange = e => document.documentElement.classList.toggle("dark", e.target.checked);
 document.getElementById("shuffle").onclick = () => start();
+// Turning the flow keeps the graph: each node is turned upright (or back), its place mirrored across the
+// box's diagonal (so the layers that ran down now run across), and the layout runs again from there.
+document.getElementById("flow").onchange = e => {
+  flow = e.target.value;
+  endRelax();
+  const [[x0, y0], [x1, y1]] = box.extent();
+  for (const n of nodes) {
+    const u = (n.x - x0) / (x1 - x0), v = (n.y - y0) / (y1 - y0);
+    n.x = x0 + v * (x1 - x0);
+    n.y = y0 + u * (y1 - y0);
+    n.fx = n.fy = null;
+    n.vx = n.vy = 0;
+    orient(n);
+  }
+  for (const l of links) { l.path = null; l.shown = null; router.clearUserRoute(l); }
+  router.invalidate();
+  layout();
+};
 document.getElementById("reheat").onclick = () => { endRelax(); for (const l of links) router.clearUserRoute(l); simulation.alpha(1).restart(); };
 document.getElementById("reroute").onclick = () => { endRelax(); settle(true); };
-document.getElementById("springs").onchange = e => { router.debugSprings(e.target.checked); settle(true); };
 addEventListener("resize", () => { endRelax(); box.extent(bounds()); router.bounds(box.extent()); simulation.alpha(0.3).restart(); });
 start();
 window.__graph = () => ({nodes, links, router, simulation});

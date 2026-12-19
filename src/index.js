@@ -9,5 +9,5 @@ export {default as forceY} from "./y.js";
 export {default as forceBox} from "./box.js";
 export {default as forceBuoyancy} from "./buoyancy.js";
 export {default as forcePortLink} from "./portLink.js";
-export {portPosition, nodeBox, portBox, routePortLinks} from "./ports.js";
+export {portPosition, nodeBox, portBox, routePortLinks, flowsRight, flowDirection} from "./ports.js";
 export {default as orthogonalRouter, moveSegment, tidyPath, segmentIntersectsBox} from "./routing.js";
