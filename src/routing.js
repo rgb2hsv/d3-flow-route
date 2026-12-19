@@ -402,6 +402,9 @@ function orthogonalize(path, portsVertical) {
   for (var i = 0; i + 1 < path.length; ++i) {
     var a = path[i], b = path[i + 1];
     if (Math.abs(a[0] - b[0]) < EPSILON || Math.abs(a[1] - b[1]) < EPSILON) continue;
+    // A corner lines a point up with each neighbor; between points not at a finite place it would not,
+    // and they would take corners without end.
+    if (!finitePoint(a) || !finitePoint(b)) continue;
     var verticalFirst;
     if (i + 2 === path.length) verticalFirst = !portsVertical; // arrive along the port's axis
     else if (i === 0) verticalFirst = portsVertical; // leave along the port's axis
@@ -452,6 +455,31 @@ function walls(extent) {
     {x: x0 - t, y: y0, width: t, height: y1 - y0}, // left
     {x: x1, y: y0, width: t, height: y1 - y0} // right
   ];
+}
+
+function finite(v) {
+  return typeof v === "number" && isFinite(v);
+}
+
+function finitePoint(p) {
+  return p != null && finite(p[0]) && finite(p[1]);
+}
+
+// The boxes routes keep clear of: the nodes' boxes, then the walls of the bounds. A box not at a finite
+// place or of a finite size (a node whose position is not set, say) is left out rather than stall the
+// search. Each keeps its index among the nodes' boxes, the walls theirs after them (springList()).
+function obstacleList(boxes, bounds) {
+  var list = [];
+  boxes.forEach(function(b, i) {
+    if (finite(b.x) && finite(b.y) && finite(b.width) && finite(b.height)) {
+      list.push({x: b.x, y: b.y, width: b.width, height: b.height, index: i});
+    }
+  });
+  walls(bounds).forEach(function(w, k) {
+    w.index = boxes.length + k;
+    list.push(w);
+  });
+  return list;
 }
 
 function Router() {
@@ -510,7 +538,7 @@ Router.prototype = {
   obstacles: function(boxes) {
     if (!arguments.length) return this.nodeObstacles;
     this.nodeObstacles = boxes.map(function(b) { return {x: +b.x, y: +b.y, width: +b.width, height: +b.height}; });
-    this.obstacleList = this.nodeObstacles.concat(walls(this._bounds));
+    this.obstacleList = obstacleList(this.nodeObstacles, this._bounds);
     return this;
   },
   // The region routes keep within, [[x0, y0], [x1, y1]], or null (the default) for none. Its edges are
@@ -519,7 +547,7 @@ Router.prototype = {
   bounds: function(extent) {
     if (!arguments.length) return this._bounds && [this._bounds[0].slice(), this._bounds[1].slice()];
     this._bounds = extent == null ? null : [[+extent[0][0], +extent[0][1]], [+extent[1][0], +extent[1][1]]];
-    this.obstacleList = this.nodeObstacles.concat(walls(this._bounds));
+    this.obstacleList = obstacleList(this.nodeObstacles, this._bounds);
     return this.invalidate();
   },
   // Clearance kept from obstacles and port stub length; lane spacing follows it unless set.
@@ -972,6 +1000,13 @@ Router.prototype = {
   // Routes every connection, then separates their runs. Returns false, leaving the paths alone, when
   // nothing it depends on changed since the last call.
   route: function(connections) {
+    // A connection whose ends are not at a finite place (a node whose position is not set, say) gets no
+    // route, and the rest are routed without it.
+    connections = connections.filter(function(c) {
+      if (finitePoint(c.from) && finitePoint(c.to)) return true;
+      c.path = [];
+      return false;
+    });
     var self = this, key = this.layoutKey(connections), borderSpace = this._borderSpace;
     var unrouted = connections.some(function(c) { return !c.path || c.path.length === 0; });
     // Re-optimize now, or only keep the constraints until the period is up (optimizePeriod()).
@@ -1893,7 +1928,7 @@ Router.prototype = {
         this.nodePush(axis, i, item.shown, pushes);
         pushes.forEach(function(s) {
           var box = this.obstacleList[s.obstacle], b0 = boxPos(box, along), hit = alongside(mine, b0, b0 + boxDim(box, along));
-          if (hit) spring("node", hit.mid, hit.from, s.to[across], {stretch: s.stretch, obstacle: s.obstacle});
+          if (hit) spring("node", hit.mid, hit.from, s.to[across], {stretch: s.stretch, obstacle: box.index});
         }, this);
         // A lane link to the run nearest it on each side, if that is near enough to matter.
         for (var side = -1; side <= 1; side += 2) {

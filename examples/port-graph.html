@@ -20,26 +20,32 @@
   .node text { fill: var(--fg); font-size: 11px; font-weight: 600; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
   .port { stroke: var(--bg); stroke-width: 1; stroke-linejoin: round; } .port.in { fill: var(--port-in); } .port.out { fill: var(--port-out); }
   .link { fill: none; stroke: var(--edge); stroke-width: 2; stroke-linejoin: round; opacity: 0.55; }
-  .link.user { stroke-dasharray: 6 3; }
-  .link.pending { stroke-dasharray: 2 4; }
   .hit { fill: none; stroke: transparent; stroke-width: 10; cursor: move; }
   .halo { fill: none; stroke: none; stroke-width: 9; stroke-linejoin: round; stroke-linecap: round; }
   .wire.focus .link { stroke: var(--focus); stroke-width: 3.5; opacity: 1; }
   .wire.focus .halo { stroke: var(--bg); }
+  .wire.selected .link { stroke: var(--focus); stroke-width: 3.5; opacity: 1; }
+  .wire.selected .halo { stroke: var(--focus); opacity: 0.25; }
+  .node.selected rect.body { stroke: var(--focus); stroke-width: 3; }
   .port.focus { stroke: var(--focus); stroke-width: 1.5; }
-  .port-hit { fill: transparent; cursor: pointer; }
+  .port-hit { fill: transparent; cursor: crosshair; }
+  .link.connecting { stroke: var(--focus); stroke-width: 2.5; opacity: 1; pointer-events: none; }
+  .port.candidate { stroke: var(--focus); stroke-width: 1.5; }
+  .port.target { fill: var(--focus); stroke: var(--focus); stroke-width: 2; }
   /* A solid light orange band with darker orange dots along it. */
+  svg.panning, svg.panning * { cursor: grabbing; }
   .bounds { fill: none; stroke: var(--muted); stroke-dasharray: 4 4; }
 </style>
 <header>
   <button id="shuffle">New graph</button>
   <button id="reheat">Reheat</button>
   <button id="reroute" title="Route every wire again where the nodes are now">Reroute</button>
+  <button id="delete" title="Delete the selected nodes and wires (Delete key)" disabled>Delete</button>
   <label title="Which way data flows through the graph">Flow <select id="flow"><option value="down">Top-down</option><option value="right">Left-right</option></select></label>
   <label title="While a node is dragged, every other node stays where it is"><input type="checkbox" id="lock"> Lock stationary nodes</label>
   <label><input type="checkbox" id="dark"> Dark mode</label>
   <span id="status"></span>
-  <span style="color: var(--muted)">Drag a node to move it (it stays pinned; with Lock stationary nodes, nothing else moves); wires are routed again when you let go; drag a wire's run to reroute it by hand; double-click a node to unpin it.</span>
+  <span style="color: var(--muted)">Drag a node to move it (it stays pinned; with Lock stationary nodes, nothing else moves); wires are routed again when you let go; drag a wire's run to reroute it by hand; drag from a port to an input or output on another node to connect them; click a wire or node to select it (Shift-, Ctrl- or Cmd-click to add or remove one), and the background to clear the selection; Delete (the button or the key) removes the selected nodes and wires; Shift-drag empty space to pan, and scroll to zoom; double-click a node to unpin it.</span>
 </header>
 <div id="tuning" title="How the router spreads the wires' runs"></div>
 <svg id="svg"></svg>
@@ -48,7 +54,7 @@
   "d3-quadtree":"https://cdn.jsdelivr.net/npm/d3-quadtree@3/+esm",
   "d3-timer":"https://cdn.jsdelivr.net/npm/d3-timer@3/+esm"}}</script>
 <script type="module">
-import {forceBox, forceBuoyancy, forceCollide, forceManyBody, forcePortLink, forceSimulation, moveSegment, nodeBox, orthogonalRouter, portPosition, routePortLinks} from "../src/index.js";
+import {forceBox, forceBuoyancy, forceCollide, forceManyBody, forcePortLink, forceSimulation, moveSegment, nodeBox, orthogonalRouter, portBox, portPosition, routePortLinks} from "../src/index.js";
 
 const svg = document.getElementById("svg");
 const NS = "http://www.w3.org/2000/svg";
@@ -118,9 +124,11 @@ function orient(n) {
   n.height = flow === "right" ? n.long : n.short;
   return n;
 }
-// Whether the user is changing the graph (dragging a node): meanwhile every wire is drawn dotted.
-let editing = false;
-const layer = {bounds: el("rect", {class: "bounds"}, svg), links: el("g", {}, svg), nodes: el("g", {}, svg)};
+// Everything is drawn in `view`, which a Shift-drag on empty space pans by `pan` and the scroll wheel
+// zooms by `zoom`: a point (x, y) of the graph is drawn at pan + zoom × (x, y).
+const view = el("g", {}, svg), pan = [0, 0];
+let zoom = 1;
+const layer = {bounds: el("rect", {class: "bounds"}, view), links: el("g", {}, view), nodes: el("g", {}, view)};
 
 function bounds() {
   const r = svg.getBoundingClientRect();
@@ -129,6 +137,9 @@ function bounds() {
 
 function start() {
   ({nodes, links} = makeGraph());
+  selected = new Set();
+  setView(0, 0, 1);
+  deleteButton.disabled = true;
   const [[x0, y0], [x1, y1]] = bounds();
   // Spread over the whole box to start: across at random, and along the flow by layer (each in its own
   // band).
@@ -169,8 +180,7 @@ function layout() {
 // Routing runs only when the graph changes: once the first layout is at rest, when a dragged node is
 // let go, on Reroute, and when the layout comes to rest after Reheat or a resize. While nodes move, the forces run
 // but the wires are not routed: a wire whose ports moved since it was routed is drawn as a plain
-// orthogonal placeholder between them, and every other wire keeps its route. While a node is dragged,
-// every wire is dotted.
+// orthogonal placeholder between them, and every other wire keeps its route.
 function tick() {
   for (const l of links) {
     const from = portPosition(l.source, "output", l.sourcePort || 0), to = portPosition(l.target, "input", l.targetPort || 0);
@@ -240,6 +250,7 @@ function buildNodes() {
     const role = n.inputs === 0 ? " source" : n.outputs === 0 ? " sink" : "";
     const g = el("g", {class: "node" + role}, layer.nodes);
     n.dom = g;
+    g.__node = n;
     n.portDom = {input: [], output: []};
     el("rect", {class: "body", x: -n.width / 2, y: -n.height / 2, width: n.width, height: n.height}, g);
     // Ports are drawn flowing down; flowing right, `t` turns each point a quarter turn ([x, y] to
@@ -250,7 +261,7 @@ function buildNodes() {
       // A circle a little before the edge the inputs are on; wires meet its outer side.
       const r = (n.portLength - n.portGap) / 2, [cx, cy] = t([x, y + r]);
       n.portDom.input.push(el("circle", {class: "port in", cx, cy, r}, g));
-      el("circle", {class: "port-hit", cx, cy, r: 8}, g).__port = {node: n, type: "input", index: i};
+      dragPort(el("circle", {class: "port-hit", cx, cy, r: 8}, g), {node: n, type: "input", index: i});
     }
     for (let i = 0; i < n.outputs; ++i) {
       const [x, y] = t(portPosition({...n, x: 0, y: 0}, "output", i));
@@ -258,7 +269,7 @@ function buildNodes() {
       const h = n.portLength - n.portGap, w = h * 0.7, corners = [[x - w, y - h], [x + w, y - h], [x, y]].map(t);
       n.portDom.output.push(el("path", {class: "port out", d: "M" + corners.join("L") + "Z"}, g));
       const [hx, hy] = t([x, y - h / 2]);
-      el("circle", {class: "port-hit", cx: hx, cy: hy, r: 8}, g).__port = {node: n, type: "output", index: i};
+      dragPort(el("circle", {class: "port-hit", cx: hx, cy: hy, r: 8}, g), {node: n, type: "output", index: i});
     }
     // Upright nodes have their labels turned to read upward.
     el("text", right ? {transform: "rotate(-90)"} : {}, g).textContent = n.name;
@@ -292,7 +303,7 @@ function draw() {
   for (const link of links) {
     if (!link.wire) {
       const g = el("g", {class: "wire"}, layer.links);
-      link.wire = {g, halo: el("path", {class: "halo"}, g), line: el("path", {class: "link"}, g), hit: el("path", {class: "hit"}, g), d: null, cls: null};
+      link.wire = {g, halo: el("path", {class: "halo"}, g), line: el("path", {class: "link"}, g), hit: el("path", {class: "hit"}, g), d: null};
       link.wire.hit.__link = link;
       dragRun(link.wire.hit, link);
     }
@@ -300,11 +311,9 @@ function draw() {
     link.dom = visible ? w.g : null;
     w.g.style.display = visible ? "" : "none";
     if (!visible) continue;
-    const d = roundedPath(path, 6), cls = "link" + (editing ? " pending" : router.hasUserRoute(link) ? " user" : "");
+    const d = roundedPath(path, 6);
     if (d !== w.d) for (const e of [w.halo, w.line, w.hit]) e.setAttribute("d", d);
-    if (cls !== w.cls) w.line.setAttribute("class", cls);
     w.d = d;
-    w.cls = cls;
   }
   updateFocus();
   document.getElementById("status").textContent = `alpha ${simulation.alpha().toFixed(3)} · searches ${router.searchCount()}`;
@@ -321,15 +330,25 @@ function linksAt(port) {
       : l.target === port.node && (l.targetPort || 0) === port.index);
 }
 function updateFocus() {
+  deleteButton.disabled = selected.size === 0;
+  for (const l of links) if (l.dom) l.dom.classList.toggle("selected", selected.has(l));
+  for (const n of nodes) if (n.dom) n.dom.classList.toggle("selected", selected.has(n));
   const under = lastPointer && document.elementFromPoint(lastPointer[0], lastPointer[1]);
-  const now = new Set(dragging ? [dragging] : under && under.__link ? [under.__link] : under && under.__port ? linksAt(under.__port) : []);
+  const now = new Set(connecting ? [] : dragging ? [dragging] : under && under.__link ? [under.__link] : under && under.__port ? linksAt(under.__port) : []);
   for (const l of focused) if (!now.has(l)) setPorts(l, false);
   focused = now;
   for (const l of links) if (l.dom) l.dom.classList.toggle("focus", focused.has(l));
-  for (const l of focused) {
-    if (l.dom) layer.links.appendChild(l.dom);
-    setPorts(l, true);
-  }
+  for (const l of focused) setPorts(l, true);
+  // Selected wires are drawn above the rest, and focused ones above those.
+  raise([...selected].filter(l => !focused.has(l)).concat([...focused]).map(l => l.dom).filter(Boolean));
+}
+// Moves `top` to the end of the wires' layer, in order, unless they are there already. Moving a wire
+// between a press and a release on it would cancel the click (and so its selection), and the focus is
+// updated on every pointer move.
+function raise(top) {
+  const children = layer.links.children, n = children.length;
+  if (top.every((e, i) => children[n - top.length + i] === e)) return;
+  for (const e of top) layer.links.appendChild(e);
 }
 function setPorts(link, on) {
   const out = link.source.portDom && link.source.portDom.output[link.sourcePort || 0];
@@ -337,17 +356,120 @@ function setPorts(link, on) {
   for (const e of [out, inp]) if (e) e.classList.toggle("focus", on);
 }
 let dragging = null;
+// The selection: wires and nodes. A click on one selects just it, a Shift-, Ctrl- or Cmd-click adds it to
+// the selection or takes it out again, and a click on the background clears it. A click is a press and a
+// release on the same element without moving more than a few pixels, so dragging a run, a node or a new
+// wire selects nothing. It is read from the press and the release, not the click event: the browser
+// drops that when the wire pressed on is raised above the others before it is let go.
+let selected = new Set(), press = null;
+svg.addEventListener("pointerdown", e => { press = e.button === 0 ? {target: e.target, id: e.pointerId, at: [e.clientX, e.clientY]} : null; }, true); // seen first: a port's drag stops it going further
+addEventListener("pointerup", e => {
+  const p = press;
+  if (!p || p.id !== e.pointerId) return;
+  press = null;
+  if (p.target !== e.target || Math.hypot(e.clientX - p.at[0], e.clientY - p.at[1]) > 3) return;
+  const toggle = e.shiftKey || e.ctrlKey || e.metaKey, node = e.target.closest && e.target.closest(".node");
+  if (e.target.__link) select(e.target.__link, toggle);
+  else if (node && node.__node && !e.target.__port) select(node.__node, toggle);
+  else if (e.target === svg || e.target === layer.bounds) select(null);
+}, true);
+function select(item, toggle) {
+  if (!toggle) selected = new Set(item ? [item] : []);
+  else if (selected.has(item)) selected.delete(item);
+  else selected.add(item);
+  updateFocus();
+}
+// Deletes the selected nodes, with every wire to or from them, and the selected wires: with the Delete
+// button, or the Delete or Backspace key.
+const deleteButton = document.getElementById("delete");
+function deleteSelected() {
+  if (!selected.size) return;
+  endRelax();
+  const gone = new Set(links.filter(l => selected.has(l) || selected.has(l.source) || selected.has(l.target)));
+  for (const l of gone) {
+    router.clearUserRoute(l);
+    if (l.wire) l.wire.g.remove();
+    setPorts(l, false);
+  }
+  for (const n of nodes) if (selected.has(n)) n.dom.remove();
+  links = links.filter(l => !gone.has(l));
+  nodes = nodes.filter(n => !selected.has(n));
+  focused = new Set([...focused].filter(l => !gone.has(l)));
+  selected = new Set();
+  simulation.force("link").links(links);
+  simulation.nodes(nodes);
+  settle();
+  updateFocus();
+}
+deleteButton.onclick = deleteSelected;
+addEventListener("keydown", e => {
+  if ((e.key === "Delete" || e.key === "Backspace") && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) {
+    e.preventDefault();
+    deleteSelected();
+  }
+});
+let connecting = false; // a wire is being dragged from a port: no wire is focused meanwhile
 svg.addEventListener("pointermove", e => { lastPointer = [e.clientX, e.clientY]; updateFocus(); });
 svg.addEventListener("pointerleave", () => { lastPointer = null; if (!dragging) updateFocus(); });
 
+// Where the pointer is in the graph's coordinates: on the SVG, less the pan, over the zoom.
 function pointer(event) {
   const r = svg.getBoundingClientRect();
-  return [event.clientX - r.left, event.clientY - r.top];
+  return [(event.clientX - r.left - pan[0]) / zoom, (event.clientY - r.top - pan[1]) / zoom];
+}
+
+// The scroll wheel zooms the whole graph in or out about the point under the pointer.
+svg.addEventListener("wheel", e => {
+  e.preventDefault();
+  const r = svg.getBoundingClientRect(), at = [e.clientX - r.left, e.clientY - r.top];
+  const step = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * r.height : e.deltaY;
+  const next = Math.min(8, Math.max(0.125, zoom * Math.exp(-step / 500)));
+  // The point under the pointer stays under it.
+  setView(at[0] - (at[0] - pan[0]) * next / zoom, at[1] - (at[1] - pan[1]) * next / zoom, next);
+}, {passive: false});
+
+// A Shift-drag that starts on empty space (nothing else takes it) pans the whole graph.
+svg.addEventListener("pointerdown", e => {
+  if (e.button !== 0 || !e.shiftKey || (e.target !== svg && e.target !== layer.bounds)) return;
+  e.preventDefault();
+  const id = e.pointerId, from = [e.clientX - pan[0], e.clientY - pan[1]];
+  svg.classList.add("panning");
+  const move = m => {
+    if (m.pointerId !== id) return;
+    setView(m.clientX - from[0], m.clientY - from[1], zoom);
+  };
+  const up = u => {
+    if (u.pointerId !== id) return;
+    svg.classList.remove("panning");
+    removeEventListener("pointermove", move);
+    removeEventListener("pointerup", up);
+    removeEventListener("pointercancel", up);
+  };
+  addEventListener("pointermove", move);
+  addEventListener("pointerup", up);
+  addEventListener("pointercancel", up);
+});
+function setView(x, y, k) {
+  pan[0] = x;
+  pan[1] = y;
+  zoom = k;
+  view.setAttribute("transform", `translate(${x},${y}) scale(${k})`);
 }
 
 // While a node is dragged the layout's forces run (with "Lock stationary nodes", every other node is pinned
 // where it is, so only the dragged node and its wires move). On release the wires are routed again;
 // then, unless locked, the forces run on for relaxSeconds (relax) and the wires are routed once more.
+// The nearest place to (x, y) where node n, with its port stubs and the box's margin, lies within the
+// box, as forceBox keeps it: a dragged node is pinned, and the force does not move a pinned node.
+function inside(n, x, y) {
+  const b = portBox({...n, x, y}), m = +box.margin()(n) || 0, [[x0, y0], [x1, y1]] = box.extent();
+  const clamp = (v, lo, hi) => lo > hi ? (lo + hi) / 2 : Math.min(hi, Math.max(lo, v));
+  return [
+    clamp(x, x0 + (x - b.x) + m, x1 - (b.x + b.width - x) - m),
+    clamp(y, y0 + (y - b.y) + m, y1 - (b.y + b.height - y) - m)
+  ];
+}
+
 function dragNode(g, n) {
   g.addEventListener("pointerdown", event => {
     if (event.button !== 0) return;
@@ -355,16 +477,18 @@ function dragNode(g, n) {
     const id = event.pointerId, [px, py] = pointer(event), dx = n.x - px, dy = n.y - py;
     const locked = document.getElementById("lock").checked;
     endRelax();
-    editing = true;
     const held = locked ? nodes.filter(o => o !== n).map(o => [o, o.fx, o.fy]) : [];
     for (const [o] of held) o.fx = o.x, o.fy = o.y;
+    // Pinned where it is from the start: a click that never moves still leaves it in place (pinned,
+    // like any drag), rather than at an unset position.
+    n.fx = n.x;
+    n.fy = n.y;
     simulation.alphaTarget(0.3).restart();
     // On the window, not the node: the node trails the pointer by a tick, so a fast move leaves it
     // behind, and a pointer capture on the node does not reliably keep the events coming.
-    const move = e => { if (e.pointerId !== id) return; const [x, y] = pointer(e); n.fx = x + dx; n.fy = y + dy; };
+    const move = e => { if (e.pointerId !== id) return; const [x, y] = pointer(e); [n.fx, n.fy] = inside(n, x + dx, y + dy); };
     const up = e => {
       if (e.pointerId !== id) return;
-      editing = false;
       simulation.alphaTarget(0);
       for (const [o, fx, fy] of held) o.fx = fx, o.fy = fy; // back as they were (pinned or free)
       n.x = n.fx, n.y = n.fy; // where the pointer left it, not where the last tick put it
@@ -406,9 +530,14 @@ function dragRun(hit, link) {
     event.preventDefault();
     dragging = link; // stays focused while dragged
     const horizontal = Math.abs(path[k][1] - path[k + 1][1]) < 1e-3;
-    // On the window, like a node's drag: the pointer may get ahead of the wire.
+    // On the window, like a node's drag: the pointer may get ahead of the wire. Only a move of more than
+    // a few pixels drags the run: a click (to select the wire) leaves its route alone, not routed by hand.
+    let started = false;
     const move = e => {
-      const [x, y] = pointer(e), moved = path.map(p => p.slice());
+      const [x, y] = pointer(e);
+      if (!started && Math.hypot(x - px, y - py) <= 3) return;
+      started = true;
+      const moved = path.map(p => p.slice());
       moveSegment(moved, k, horizontal ? y - py : x - px, router.borderSpacing());
       router.setUserRoute(link, moved);
       routePortLinks(router, nodes, links);
@@ -423,6 +552,61 @@ function dragRun(hit, link) {
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
   });
+}
+
+// Dragging from a port draws a wire to the pointer. Dropped on a port of the other kind (an output on
+// an input, or an input on an output) of another node, it connects the two; the ports it may connect to
+// are outlined while it is dragged, and the one under the pointer is filled.
+function dragPort(hit, port) {
+  hit.__port = port;
+  hit.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation(); // not a drag of the node it is on
+    const id = event.pointerId, want = port.type === "output" ? "input" : "output";
+    connecting = true;
+    updateFocus();
+    const line = el("path", {class: "link connecting"}, layer.links);
+    const candidates = nodes.filter(n => n !== port.node).flatMap(n => n.portDom[want]);
+    for (const c of candidates) c.classList.add("candidate");
+    let target = null;
+    const move = e => {
+      if (e.pointerId !== id) return;
+      const under = document.elementFromPoint(e.clientX, e.clientY), q = under && under.__port;
+      if (target) target.dom.classList.remove("target");
+      target = q && q.type === want && q.node !== port.node ? {port: q, dom: q.node.portDom[want][q.index]} : null;
+      if (target) target.dom.classList.add("target");
+      // Drawn from output to input, whichever end the drag started from.
+      const here = portPosition(port.node, port.type, port.index);
+      const there = target ? portPosition(target.port.node, want, target.port.index) : pointer(e);
+      const [from, to] = port.type === "output" ? [here, there] : [there, here];
+      line.setAttribute("d", roundedPath(placeholder(from, to), 6));
+    };
+    const up = e => {
+      if (e.pointerId !== id) return;
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+      removeEventListener("pointercancel", up);
+      line.remove();
+      for (const c of candidates) c.classList.remove("candidate", "target");
+      connecting = false;
+      if (target && e.type === "pointerup") connect(port, target.port);
+      updateFocus();
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+    addEventListener("pointercancel", up);
+  });
+}
+
+// Adds a link between an output port and an input port (given either way round), unless they are
+// linked already, and routes it.
+function connect(a, b) {
+  const [out, inp] = a.type === "output" ? [a, b] : [b, a];
+  if (links.some(l => l.source === out.node && (l.sourcePort || 0) === out.index && l.target === inp.node && (l.targetPort || 0) === inp.index)) return;
+  links.push({source: out.node, sourcePort: out.index, target: inp.node, targetPort: inp.index});
+  simulation.force("link").links(links);
+  settle();
 }
 
 // Tuning. `apply` sets it; `relayout` routes the wires again.

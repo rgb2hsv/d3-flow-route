@@ -404,6 +404,21 @@ it("orthogonalRouter.route lays the lanes out again when a lane setting changes,
   for (const g of gaps()) assert(g >= 14 && g <= 15 + 1e-6, `after laneSpacing(5): gaps ${gaps()}`);
 });
 
+it("orthogonalRouter.route skips what is not at a finite place, and routes the rest", () => {
+  for (const bad of [Infinity, -Infinity, NaN]) {
+    const router = orthogonalRouter().borderSpacing(10).bounds([[0, 0], [500, 500]])
+        .obstacles([{x: 160, y: 140, width: 80, height: 34}, {x: bad, y: bad, width: 80, height: 34}]);
+    const good = connection([100, 50], [300, 300]), broken = connection([bad, bad], [300, 300]);
+    assert.strictEqual(router.route([good, broken]), true);
+    assert.deepStrictEqual(broken.path, [], `with ${bad}: no route for the broken connection`);
+    assert(good.path.length >= 2 && good.path.every(p => Number.isFinite(p[0]) && Number.isFinite(p[1])), `with ${bad}: ${JSON.stringify(good.path)}`);
+    assertOrthogonal(good.path);
+    assertClear(good.path, [{x: 160, y: 140, width: 80, height: 34}]);
+    // Nothing changed: the next route() skips, though the broken values never equal themselves.
+    assert.strictEqual(router.route([good, broken]), false, `with ${bad}: routed again though nothing changed`);
+  }
+});
+
 it("orthogonalRouter.route keeps runs in a narrow channel a lane apart, and with nodeGap evenly off its walls", () => {
   // The channel between two nodes is 40 high: four runs fit a lane apart, not two lanes apart.
   const boxes = [{x: -100, y: -40, width: 600, height: 120}, {x: -100, y: 120, width: 600, height: 120}];

@@ -132,6 +132,9 @@
   <li><strong>Flow</strong> switches between a top-down graph and a left-right one, where nodes stand upright with their ports on the sides.</li>
   <li><strong>Lock stationary nodes</strong> holds every other node in place while you drag, so you see exactly what the router does with one change.</li>
   <li><strong>Lane spacing</strong> sets the least gap between parallel wires, and <strong>Lane spread</strong> how far apart, in lane spacings, they spread where there is room; <strong>Settle time</strong> sets how long the layout keeps relaxing after you let go.</li>
+  <li><strong>Drag from a port</strong> to a port of the other kind on another node to add a wire: an output connects only to an input, and an input only to an output. The ports it may connect to are outlined while you drag.</li>
+  <li><strong>Click a wire or a node</strong> to select it, and Shift-, Ctrl- or Cmd-click more to add them to the selection or take them out again; click the background to clear the selection. <strong>Delete</strong>, the button or the Delete key, removes every selected node and wire, and with a node every wire to or from it.</li>
+  <li><strong>Shift-drag</strong> on empty space to pan the whole graph, and <strong>scroll</strong> over it to zoom in or out about the pointer; New graph resets the view.</li>
   <li><strong>Reroute</strong> routes every wire from scratch where the nodes are now; <strong>Reheat</strong> runs the layout again.</li>
 </ul>
 
@@ -232,7 +235,7 @@ simulation.on("tick", draw).on("end", reroute);</code></pre>
 </figure>
 <ul>
   <li><strong>forcePortLink</strong> is a spring between the output port of a link's source and the input port of its target, like d3's forceLink but between ports rather than centers. A turning term rotates each link toward the flow direction (down, or right), so a dataflow reads one way.</li>
-  <li><strong>forceBuoyancy</strong> pulls every node along the flow in proportion to its buoyancy: sources (outputs only) float to the start, sinks (inputs only) sink to the end, everything else is neutral.</li>
+  <li><strong>forceBuoyancy</strong> pulls every node along the flow in proportion to its buoyancy: sources (outputs only) float to the start, sinks (inputs only) sink to the end, everything else is neutral. The sources' lift and the sinks' pull are balanced, so neither end wins when there are more of one.</li>
   <li><strong>forceBox</strong> keeps each node's rectangle, its port stubs and a margin inside a box, with walls that push nearby nodes away. Add it last, so it sees the velocities the other forces left.</li>
 </ul>
 
@@ -582,7 +585,7 @@ subject to &nbsp;<i>y<sub>j</sub></i> − <i>y<sub>i</sub></i> ≥ laneSpacing &
   <dt>forcePortLink(links)</dt>
   <dd>A spring between each link's ports, like forceLink, with the same <code>id</code>, <code>strength</code>, <code>distance</code> (default 30) and <code>iterations</code>. <code>angleStrength(strength)</code> (default 0.1) turns each link toward <code>direction(direction)</code> (default: the source's flow, [0, 1] down or [1, 0] right). A distance or direction accessor that returns null keeps the link's length or heading as it is when the force is initialized.</dd>
   <dt>forceBuoyancy()</dt>
-  <dd>Pulls each node along <code>angle(angle)</code> (default null: along each node's flow) with <code>strength(strength)</code> (default 1) times its buoyancy: 1 sinks, 0 is neutral, −1 floats. By default a node's buoyancy is <code>node.buoyancy</code> if set; otherwise sources float and sinks sink.</dd>
+  <dd>Pulls each node along <code>angle(angle)</code> (default null: along each node's flow) with <code>strength(strength)</code> (default 1) times its buoyancy: 1 sinks, 0 is neutral, −1 floats. By default a node's buoyancy is <code>node.buoyancy</code> if set; otherwise sources float and sinks sink, balanced: along each direction the sources' lift in all equals the sinks' pull (each pulls 1 on average), so a graph with more of one than the other does not drift. <code>balanced(false)</code> gives every source −1 and every sink 1 instead.</dd>
   <dt>forceBox(x0, y0, x1, y1)</dt>
   <dd>Keeps each node's rectangle, its port stubs and <code>margin(margin)</code> (default 0) inside the box; leave about two router border spacings so wires can pass between nodes and the walls. The walls push nearby nodes away, falling off with the cube of the distance (<code>strength</code>, default 1000; <code>distanceMin</code>, default 10). <code>clamp(false)</code> keeps only the push. <code>extent()</code> returns [[<i>x0</i>, <i>y0</i>], [<i>x1</i>, <i>y1</i>]]. Add it last.</dd>
 </dl>
@@ -597,7 +600,7 @@ subject to &nbsp;<i>y<sub>j</sub></i> − <i>y<sub>i</sub></i> ≥ laneSpacing &
 </dl>
 <h4>Routing</h4>
 <dl class="api">
-  <dt>router.route(connections)</dt><dd>Sets each connection's <code>path</code>. Returns false, and leaves the paths as they are, when nothing it depends on has changed.</dd>
+  <dt>router.route(connections)</dt><dd>Sets each connection's <code>path</code>. Returns false, and leaves the paths as they are, when nothing it depends on has changed. A connection whose ends are not finite points gets an empty path, and an obstacle not at a finite place or of a finite size is ignored; the rest are routed as usual.</dd>
   <dt>router.evaluate(from, to, direction[, costly])</dt><dd>Searches one route. <i>costly</i> lists regions <code>{axis, a0, a1, lo, hi, weight}</code>: a run along <i>axis</i> (0: x, 1: y) lying across between <i>lo</i> and <i>hi</i> costs <i>weight</i> times its length between <i>a0</i> and <i>a1</i> on top of its length.</dd>
   <dt>router.routeMemory(memory)</dt><dd>Keeps each route's bends while they still fit (on by default).</dd>
   <dt>router.shortcutPeriod(seconds)</dt><dd>How often a remembered route with more than two bends is searched again (default 1). Infinity turns this off.</dd>
