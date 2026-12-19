@@ -11,8 +11,9 @@
   header label { display: flex; gap: 6px; align-items: center; }
   svg { display: block; width: 100%; user-select: none; height: calc(100vh - 110px); }
   #tuning { display: flex; gap: 6px 18px; flex-wrap: wrap; padding: 4px 12px 8px; border-bottom: 1px solid var(--muted); }
-  #tuning label { display: grid; grid-template-columns: 9.5em 7em 7.5em; align-items: center; gap: 6px; }
-  #tuning output { font-variant-numeric: tabular-nums; color: var(--muted); }
+  #tuning label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  #tuning input { width: 5.5em; margin: 0; }
+  #tuning output { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 3.2em; }
   .node rect.body { fill: var(--node); stroke: var(--node-stroke); stroke-width: 1.5; rx: 4; cursor: grab; }
   .node.source rect.body { fill: var(--source); stroke: var(--source-stroke); }
   .node.sink rect.body { fill: var(--sink); stroke: var(--sink-stroke); }
@@ -66,7 +67,7 @@ const pick = array => array[Math.floor(random() * array.length)];
 // Every input port takes links from output ports of earlier layers: usually one, but some take two or
 // three (fan-in), and some links leave an output port that already feeds another (fan-out, up to four).
 function makeGraph() {
-  const layers = [7, 9, 9, 7], nodes = [], links = [];
+  const layers = [5, 6, 6, 5], nodes = [], links = [];
   layers.forEach((count, layer) => {
     for (let i = 0; i < count; ++i) {
       const inputs = layer === 0 ? 0 : 1 + Math.floor(random() * 3);
@@ -427,7 +428,8 @@ function dragRun(hit, link) {
 // Tuning. `apply` sets it; `relayout` routes the wires again.
 const tuning = [
   {name: "Settle time", min: 0, max: 10, step: 0.5, value: 3, unit: "s", apply: v => { relaxSeconds = v; }},
-  {name: "Lane spread", min: 1, max: 4, step: 0.1, value: 2, unit: "× spacing", apply: v => router.laneSpread(v), relayout: true}
+  {name: "Lane spacing", min: 2, max: 20, step: 1, value: 10, unit: "px", apply: v => router.laneSpacing(v), relayout: true},
+  {name: "Lane spread", min: 1, max: 4, step: 0.1, value: 2, unit: "×", apply: v => router.laneSpread(v), relayout: true}
 ];
 function applyTuning() {
   for (const t of tuning) t.apply(t.value);

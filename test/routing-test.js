@@ -389,6 +389,21 @@ it("orthogonalRouter.route spreads runs sharing a wide channel evenly, about lan
   assert(Math.abs(ys.reduce((a, b) => a + b) / 4 - 100) < 1, `not centered: ${ys}`);
 });
 
+it("orthogonalRouter.route lays the lanes out again when a lane setting changes, though nothing moved", () => {
+  const cs = [0, 1, 2, 3].map(i => connection([i * 10, 0], [200 + i * 10, 200]));
+  const router = orthogonalRouter().laneSpacing(10).laneSpread(2);
+  const gaps = () => {
+    const ys = cs.map(c => c.path.find((p, i, r) => i + 1 < r.length && p[1] === r[i + 1][1] && i > 0)[1]).sort((a, b) => a - b);
+    return ys.slice(1).map((y, i) => y - ys[i]);
+  };
+  router.route(cs);
+  for (const g of gaps()) assert(g >= 18.5 && g <= 20 + 1e-6, `gaps ${gaps()}`);
+  assert.strictEqual(router.laneSpread(3).route(cs), true);
+  for (const g of gaps()) assert(g >= 28 && g <= 30 + 1e-6, `after laneSpread(3): gaps ${gaps()}`);
+  assert.strictEqual(router.laneSpacing(5).route(cs), true);
+  for (const g of gaps()) assert(g >= 14 && g <= 15 + 1e-6, `after laneSpacing(5): gaps ${gaps()}`);
+});
+
 it("orthogonalRouter.route keeps runs in a narrow channel a lane apart, and with nodeGap evenly off its walls", () => {
   // The channel between two nodes is 40 high: four runs fit a lane apart, not two lanes apart.
   const boxes = [{x: -100, y: -40, width: 600, height: 120}, {x: -100, y: 120, width: 600, height: 120}];
