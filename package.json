@@ -1,11 +1,11 @@
 {
-  "name": "d3-force",
+  "name": "d3-flow-route",
   "version": "3.0.1",
-  "description": "Force-directed graph layout using velocity Verlet integration.",
-  "homepage": "https://d3js.org/d3-force/",
+  "description": "Force-directed layout and orthogonal connection routing for dataflow graphs, built on d3-force.",
+  "homepage": "https://github.com/rgb2hsv/d3-flow-route",
   "repository": {
     "type": "git",
-    "url": "https://github.com/d3/d3-force.git"
+    "url": "https://github.com/rgb2hsv/d3-flow-route.git"
   },
   "keywords": [
     "d3",
@@ -15,6 +15,9 @@
     "graph",
     "force",
     "verlet",
+    "dataflow",
+    "routing",
+    "orthogonal",
     "infovis"
   ],
   "license": "ISC",
@@ -27,13 +30,13 @@
     "dist/**/*.mjs",
     "dist/**/*.js"
   ],
-  "module": "dist/d3-force.mjs",
-  "main": "dist/d3-force.mjs",
-  "jsdelivr": "dist/d3-force.min.js",
-  "unpkg": "dist/d3-force.min.js",
+  "module": "dist/d3-flow-route.mjs",
+  "main": "dist/d3-flow-route.mjs",
+  "jsdelivr": "dist/d3-flow-route.min.js",
+  "unpkg": "dist/d3-flow-route.min.js",
   "exports": {
-    "umd": "./dist/d3-force.min.js",
-    "default": "./dist/d3-force.mjs"
+    "umd": "./dist/d3-flow-route.min.js",
+    "default": "./dist/d3-flow-route.mjs"
   },
   "sideEffects": false,
   "dependencies": {

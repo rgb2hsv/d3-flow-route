@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>d3-flow-route: force layout and orthogonal wire routing for dataflow graphs</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #fbfbfa; --panel: #f1f1ee; --fg: #1f2328; --muted: #6a737d; --rule: #dcdcd6;
+    --accent: #1d6fe0; --accent-soft: #dbe8fb; --code: #f3f3f0;
+    --node: #e2e2e2; --node-stroke: #8a8a8a; --edge: #5a6b7d;
+    --source: #f4d6d6; --source-stroke: #b85454; --sink: #d6ecd8; --sink-stroke: #5a9460;
+    --warn: #c25e00; --good: #2f8a3e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17191b; --panel: #202326; --fg: #e6e6e6; --muted: #9aa4ae; --rule: #33373b;
+      --accent: #5aa2ff; --accent-soft: #1d3150; --code: #222528;
+      --node: #3a3a3a; --node-stroke: #9a9a9a; --edge: #9fb0c2;
+      --source: #4f2c2c; --source-stroke: #d98080; --sink: #2f4a33; --sink-stroke: #7fbf86;
+      --warn: #f0a050; --good: #7fcf8a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  a { color: var(--accent); }
+  .layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); max-width: 1180px; margin: 0 auto; }
+  nav.toc { position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto; padding: 28px 16px 28px 20px; font-size: 14px; border-right: 1px solid var(--rule); }
+  nav.toc strong { display: block; font-size: 15px; margin-bottom: 12px; }
+  nav.toc a { display: block; color: var(--muted); text-decoration: none; padding: 3px 0; }
+  nav.toc a:hover { color: var(--fg); }
+  nav.toc a.sub { padding-left: 12px; font-size: 13px; }
+  main { padding: 28px 40px 80px; min-width: 0; }
+  @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } nav.toc { display: none; } main { padding: 20px; } }
+  h1 { font-size: 34px; line-height: 1.2; margin: 0 0 8px; }
+  h2 { font-size: 24px; margin: 56px 0 12px; padding-top: 12px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 18px; margin: 32px 0 8px; }
+  h4 { font-size: 15px; margin: 22px 0 6px; }
+  p, li { max-width: 72ch; }
+  .lede { font-size: 18px; color: var(--muted); max-width: 66ch; }
+  code { font: 13.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--code); padding: 1px 4px; border-radius: 4px; }
+  pre { background: var(--code); padding: 14px 16px; border-radius: 8px; overflow-x: auto; border: 1px solid var(--rule); }
+  pre code { background: none; padding: 0; font-size: 13px; }
+  .demo { border: 1px solid var(--rule); border-radius: 10px; overflow: hidden; background: var(--panel); }
+  .demo iframe { display: block; width: 100%; height: 720px; border: 0; }
+  .demo .bar { display: flex; justify-content: space-between; gap: 12px; padding: 8px 12px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--rule); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; margin: 18px 0; }
+  .card { background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; padding: 14px 16px; }
+  .card h4 { margin: 0 0 4px; }
+  .card p { margin: 0; font-size: 14.5px; color: var(--muted); }
+  figure { margin: 22px 0; }
+  figure svg { display: block; width: 100%; height: auto; max-width: 820px; }
+  figcaption { font-size: 14px; color: var(--muted); margin-top: 6px; max-width: 72ch; }
+  .steps { counter-reset: step; list-style: none; padding: 0; }
+  .steps > li { counter-increment: step; position: relative; padding-left: 38px; margin: 12px 0; }
+  .steps > li::before { content: counter(step); position: absolute; left: 0; top: 1px; width: 26px; height: 26px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 14px; display: grid; place-items: center; }
+  dl.api dt { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; margin-top: 16px; font-weight: 600; }
+  dl.api dd { margin: 4px 0 0 18px; max-width: 72ch; }
+  dl.api dd p { margin: 4px 0; }
+  .note { border-left: 3px solid var(--accent); background: var(--panel); padding: 10px 14px; border-radius: 0 8px 8px 0; max-width: 72ch; }
+  table { border-collapse: collapse; font-size: 14.5px; margin: 12px 0; }
+  th, td { border-bottom: 1px solid var(--rule); padding: 6px 12px 6px 0; text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  .math { font-family: "Iowan Old Style", "Palatino Linotype", Georgia, serif; font-size: 17px; }
+  /* Diagrams */
+  .dg-node { fill: var(--node); stroke: var(--node-stroke); stroke-width: 1.5; }
+  .dg-source { fill: var(--source); stroke: var(--source-stroke); stroke-width: 1.5; }
+  .dg-sink { fill: var(--sink); stroke: var(--sink-stroke); stroke-width: 1.5; }
+  .dg-wire { fill: none; stroke: var(--edge); stroke-width: 2.2; stroke-linejoin: round; }
+  .dg-wire.hot { stroke: var(--warn); }
+  .dg-wire.good { stroke: var(--good); }
+  .dg-wire.faint { opacity: 0.35; }
+  .dg-dash { fill: none; stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 4 4; }
+  .dg-port { fill: var(--fg); }
+  .dg-text { fill: var(--fg); font: 12px system-ui, sans-serif; }
+  .dg-muted { fill: var(--muted); font: 12px system-ui, sans-serif; }
+  .dg-box { fill: var(--panel); stroke: var(--rule); stroke-width: 1.5; }
+  .dg-box.accent { fill: var(--accent-soft); stroke: var(--accent); }
+  .dg-arrow { fill: none; stroke: var(--muted); stroke-width: 1.5; marker-end: url(#arrow); }
+  .dg-spring { fill: none; stroke: var(--warn); stroke-width: 1.5; }
+  .dg-band { fill: var(--accent-soft); opacity: 0.7; }
+  /* Playground */
+  .playground { border: 1px solid var(--rule); border-radius: 10px; background: var(--panel); padding: 12px; }
+  .playground .controls { display: flex; flex-wrap: wrap; gap: 10px 22px; font-size: 14px; margin-bottom: 8px; align-items: center; }
+  .playground label { display: flex; gap: 8px; align-items: center; }
+  .playground output { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 4.5em; }
+  .playground svg { display: block; width: 100%; height: auto; background: var(--bg); border-radius: 6px; touch-action: none; }
+  .playground .pg-node { cursor: grab; }
+  .playground .stats { font-size: 13px; color: var(--muted); margin-top: 6px; }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="toc">
+  <strong>d3-flow-route</strong>
+  <a href="#demo">Live demo</a>
+  <a href="#features">Features</a>
+  <a href="#quick-start">Quick start</a>
+  <a href="#how-it-works">How it works</a>
+  <a class="sub" href="#forces">Layout forces</a>
+  <a class="sub" href="#pipeline">The routing pipeline</a>
+  <a class="sub" href="#search">1. Path search</a>
+  <a class="sub" href="#memory">2. Memory and rerouting</a>
+  <a class="sub" href="#runs">3. Runs, limits and trunks</a>
+  <a class="sub" href="#order">4. Ordering lanes</a>
+  <a class="sub" href="#placement">5. Placing lanes exactly</a>
+  <a class="sub" href="#legs">6. Splitting port legs</a>
+  <a class="sub" href="#recrowd">7. Searching around crowding</a>
+  <a class="sub" href="#spread">8. Spreading lanes evenly</a>
+  <a class="sub" href="#playground">Lane playground</a>
+  <a class="sub" href="#when">When to route</a>
+  <a href="#api">API reference</a>
+  <a class="sub" href="#api-ports">Ports</a>
+  <a class="sub" href="#api-forces">Forces</a>
+  <a class="sub" href="#api-router">Router</a>
+  <a href="#credits">Credits</a>
+</nav>
+
+<main>
+<h1>d3-flow-route</h1>
+<p class="lede">Force-directed layout and orthogonal wire routing for dataflow graphs: nodes are rectangles with input and output ports, and every link is drawn as clean horizontal and vertical runs that go around the nodes, keep a lane apart from each other, and stay put as the graph changes.</p>
+<p>It is built on <a href="https://d3js.org/d3-force">d3-force</a>: it includes the whole simulation and its forces, and adds forces for port graphs and an orthogonal router. Source on <a href="https://github.com/rgb2hsv/d3-flow-route">GitHub</a>.</p>
+
+<h2 id="demo">Live demo</h2>
+<div class="demo">
+  <iframe src="../examples/port-graph.html" title="Interactive port graph demo" loading="lazy"></iframe>
+  <div class="bar"><span>Drag a node and let go: the wires are routed again. Drag a wire's run to route it by hand. Hover a wire or a port to highlight it.</span><a href="../examples/port-graph.html" target="_blank" rel="noopener">Open full screen ↗</a></div>
+</div>
+<p>Things to try:</p>
+<ul>
+  <li><strong>Flow</strong> switches between a top-down graph and a left-right one, where nodes stand upright with their ports on the sides.</li>
+  <li><strong>Lock stationary nodes</strong> holds every other node in place while you drag, so you see exactly what the router does with one change.</li>
+  <li><strong>Lane spread</strong> sets how far apart parallel wires spread where there is room; <strong>Settle time</strong> sets how long the layout keeps relaxing after you let go.</li>
+  <li><strong>Reroute</strong> routes every wire from scratch where the nodes are now; <strong>Reheat</strong> runs the layout again.</li>
+</ul>
+
+<h2 id="features">Features</h2>
+<div class="cards">
+  <div class="card"><h4>Port graph forces</h4><p>Springs between ports that keep links pointing along the flow, buoyancy that lifts sources and sinks sinks, and walls that keep nodes and their ports inside a region.</p></div>
+  <div class="card"><h4>Orthogonal routing</h4><p>Each link becomes horizontal and vertical runs found by an A* search around the nodes and their port stubs, preferring fewer bends.</p></div>
+  <div class="card"><h4>Lanes and trunks</h4><p>Parallel runs of different wires keep at least a lane apart and spread evenly where the channel has room; wires from one port share a trunk.</p></div>
+  <div class="card"><h4>Exact lane placement</h4><p>Lanes are solved for as a small quadratic program (VPSC), not nudged until they settle, so the result is the best one the constraints allow.</p></div>
+  <div class="card"><h4>Stable and incremental</h4><p>Routes keep their bends while they still fit, lanes keep their places, and after a change only the wires near it are routed again.</p></div>
+  <div class="card"><h4>Top-down or left-right</h4><p>Set <code>node.flow = "right"</code> and ports move to the sides, links point right, and the forces and the router follow.</p></div>
+  <div class="card"><h4>Hand routing</h4><p>Keep a hand-drawn route with <code>setUserRoute</code>; its stubs follow the ports as nodes move. <code>moveSegment</code> lets users drag a run.</p></div>
+  <div class="card"><h4>Everything from d3-force</h4><p>forceSimulation, forceManyBody, forceCollide, forceLink, forceX and the rest work exactly as in d3-force.</p></div>
+</div>
+
+<h2 id="quick-start">Quick start</h2>
+<p>d3-flow-route is an ES module with three dependencies: d3-dispatch, d3-quadtree and d3-timer.</p>
+<pre><code>import {
+  forceSimulation, forceManyBody, forceCollide,
+  forcePortLink, forceBuoyancy, forceBox,
+  orthogonalRouter, routePortLinks
+} from "d3-flow-route";
+
+// A node is centered at (x, y), is width × height, and has `inputs` input ports along its top and
+// `outputs` output ports along its bottom, each sticking out portLength.
+// flow: "right" puts the inputs on the left side and the outputs on the right.
+const nodes = [
+  {id: "a", width: 80, height: 30, inputs: 0, outputs: 2, portLength: 10},
+  {id: "b", width: 80, height: 30, inputs: 1, outputs: 1, portLength: 10},
+  {id: "c", width: 80, height: 30, inputs: 2, outputs: 0, portLength: 10}
+];
+
+// A link runs from output port sourcePort of its source to input port targetPort of its target.
+const links = [
+  {source: "a", sourcePort: 0, target: "b", targetPort: 0},
+  {source: "a", sourcePort: 1, target: "c", targetPort: 0},
+  {source: "b", sourcePort: 0, target: "c", targetPort: 1}
+];
+
+const box = forceBox(0, 0, width, height).margin(20);
+const router = orthogonalRouter().bounds(box.extent());
+
+const simulation = forceSimulation(nodes)
+    .force("charge", forceManyBody().strength(-500))
+    .force("collide", forceCollide(d =&gt; Math.hypot(d.width, d.height) / 2 + 12))
+    .force("link", forcePortLink(links).id(d =&gt; d.id).distance(50))
+    .force("buoyancy", forceBuoyancy())
+    .force("box", box); // last
+
+// Route when the graph changes, not on every tick.
+function reroute() {
+  routePortLinks(router, nodes, links); // sets each link.path: [[x, y], …]
+  draw();
+}
+simulation.on("tick", draw).on("end", reroute);</code></pre>
+<p>Draw each link as a polyline through <code>link.path</code>. While nodes move, draw wires however suits: the demo draws simple placeholder elbows and routes again when the layout comes to rest or a drag ends.</p>
+
+<h2 id="how-it-works">How it works</h2>
+<p>A layout has two halves. The <strong>forces</strong> place the nodes; the <strong>router</strong> then draws the wires between the nodes where they are. The router never moves a node, and the forces never look at a wire.</p>
+
+<h3 id="forces">Layout forces</h3>
+<figure>
+<svg viewBox="0 0 760 210" role="img" aria-label="The three port graph forces">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10Z" fill="var(--muted)"/></marker>
+  </defs>
+  <!-- port link -->
+  <text class="dg-text" x="20" y="20" font-weight="600">forcePortLink</text>
+  <rect class="dg-node" x="30" y="40" width="70" height="26" rx="4"/>
+  <polygon class="dg-port" points="60,70 70,70 65,78"/>
+  <rect class="dg-node" x="120" y="140" width="70" height="26" rx="4"/>
+  <circle class="dg-port" cx="155" cy="134" r="4"/>
+  <line x1="65" y1="80" x2="155" y2="130" stroke="var(--warn)" stroke-width="2"/>
+  <line x1="65" y1="80" x2="65" y2="150" class="dg-dash"/>
+  <path d="M65,118 A38,38 0 0 0 96,103" class="dg-arrow"/>
+  <text class="dg-muted" x="20" y="195">spring between ports, turned toward the flow</text>
+  <!-- buoyancy -->
+  <text class="dg-text" x="290" y="20" font-weight="600">forceBuoyancy</text>
+  <rect class="dg-source" x="300" y="60" width="60" height="24" rx="4"/>
+  <line x1="330" y1="56" x2="330" y2="32" class="dg-arrow"/>
+  <text class="dg-muted" x="368" y="76">source floats</text>
+  <rect class="dg-node" x="300" y="105" width="60" height="24" rx="4"/>
+  <text class="dg-muted" x="368" y="121">neutral</text>
+  <rect class="dg-sink" x="300" y="150" width="60" height="24" rx="4"/>
+  <line x1="330" y1="176" x2="330" y2="198" class="dg-arrow"/>
+  <text class="dg-muted" x="368" y="166">sink sinks</text>
+  <!-- box -->
+  <text class="dg-text" x="520" y="20" font-weight="600">forceBox</text>
+  <rect x="520" y="36" width="220" height="150" fill="none" stroke="var(--muted)" stroke-dasharray="5 4"/>
+  <rect x="534" y="50" width="192" height="122" fill="none" stroke="var(--rule)"/>
+  <rect class="dg-node" x="548" y="64" width="64" height="24" rx="4"/>
+  <polygon class="dg-port" points="575,92 585,92 580,100"/>
+  <line x1="545" y1="76" x2="526" y2="76" class="dg-arrow" transform="rotate(180 535 76)"/>
+  <text class="dg-muted" x="560" y="140">walls push nodes in;</text>
+  <text class="dg-muted" x="560" y="156">ports and margin stay inside</text>
+</svg>
+<figcaption>The three forces d3-flow-route adds to d3-force's simulation.</figcaption>
+</figure>
+<ul>
+  <li><strong>forcePortLink</strong> is a spring between the output port of a link's source and the input port of its target, like d3's forceLink but between ports rather than centers. A turning term rotates each link toward the flow direction (down, or right), so a dataflow reads one way.</li>
+  <li><strong>forceBuoyancy</strong> pulls every node along the flow in proportion to its buoyancy: sources (outputs only) float to the start, sinks (inputs only) sink to the end, everything else is neutral.</li>
+  <li><strong>forceBox</strong> keeps each node's rectangle, its port stubs and a margin inside a box, with walls that push nearby nodes away. Add it last, so it sees the velocities the other forces left.</li>
+</ul>
+
+<h3 id="pipeline">The routing pipeline</h3>
+<p>The router takes connections <code>{from, to, direction}</code> and obstacles (each node's rectangle grown by its port stubs, plus the walls of the bounds) and sets each connection's <code>path</code>. A call to <code>route()</code> goes through these stages:</p>
+<figure>
+<svg viewBox="0 0 820 250" role="img" aria-label="The routing pipeline">
+  <defs>
+    <marker id="arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10Z" fill="var(--muted)"/></marker>
+  </defs>
+  <g font-size="12">
+    <rect class="dg-box" x="10" y="20" width="150" height="56" rx="8"/>
+    <text class="dg-text" x="85" y="44" text-anchor="middle" font-weight="600">1. Path search</text>
+    <text class="dg-muted" x="85" y="62" text-anchor="middle">A* over runs, few bends</text>
+    <rect class="dg-box" x="200" y="20" width="150" height="56" rx="8"/>
+    <text class="dg-text" x="275" y="44" text-anchor="middle" font-weight="600">2. Memory</text>
+    <text class="dg-muted" x="275" y="62" text-anchor="middle">reuse routes, reroute nearby</text>
+    <rect class="dg-box accent" x="390" y="10" width="420" height="160" rx="10"/>
+    <text class="dg-text" x="600" y="30" text-anchor="middle" font-weight="600">Lane layout, for runs along y, then along x</text>
+    <rect class="dg-box" x="405" y="44" width="120" height="50" rx="8"/>
+    <text class="dg-text" x="465" y="65" text-anchor="middle" font-weight="600">3. Runs</text>
+    <text class="dg-muted" x="465" y="82" text-anchor="middle">limits, trunks</text>
+    <rect class="dg-box" x="540" y="44" width="120" height="50" rx="8"/>
+    <text class="dg-text" x="600" y="65" text-anchor="middle" font-weight="600">4. Order</text>
+    <text class="dg-muted" x="600" y="82" text-anchor="middle">fewest crossings</text>
+    <rect class="dg-box" x="675" y="44" width="120" height="50" rx="8"/>
+    <text class="dg-text" x="735" y="65" text-anchor="middle" font-weight="600">5. Place</text>
+    <text class="dg-muted" x="735" y="82" text-anchor="middle">exact, VPSC</text>
+    <rect class="dg-box" x="405" y="108" width="190" height="50" rx="8"/>
+    <text class="dg-text" x="500" y="129" text-anchor="middle" font-weight="600">6. Split port legs</text>
+    <text class="dg-muted" x="500" y="146" text-anchor="middle">trials, keep least crowded</text>
+    <rect class="dg-box" x="605" y="108" width="190" height="50" rx="8"/>
+    <text class="dg-text" x="700" y="129" text-anchor="middle" font-weight="600">7. Search around crowding</text>
+    <text class="dg-muted" x="700" y="146" text-anchor="middle">costly spots, re-search</text>
+    <rect class="dg-box" x="560" y="190" width="250" height="50" rx="8"/>
+    <text class="dg-text" x="685" y="211" text-anchor="middle" font-weight="600">8. Spread lanes evenly</text>
+    <text class="dg-muted" x="685" y="228" text-anchor="middle">springs, once, on the chosen layout</text>
+    <line x1="160" y1="48" x2="196" y2="48" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arrow2)"/>
+    <line x1="350" y1="48" x2="386" y2="48" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arrow2)"/>
+    <line x1="525" y1="69" x2="536" y2="69" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arrow2)"/>
+    <line x1="660" y1="69" x2="671" y2="69" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arrow2)"/>
+    <line x1="685" y1="170" x2="685" y2="186" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arrow2)"/>
+    <text class="dg-muted" x="20" y="120">Stages 3–5 run inside 6 and 7:</text>
+    <text class="dg-muted" x="20" y="138">each trial layout is laid out and</text>
+    <text class="dg-muted" x="20" y="156">scored by how crowded it is.</text>
+  </g>
+</svg>
+<figcaption>Everything after the search works one axis at a time: first the runs along y (which slide in x), then the runs along x, which then see where the vertical runs ended up.</figcaption>
+</figure>
+
+<h3 id="search">1. Path search</h3>
+<p>Each connection is searched on its own with an A*-style search over axis-aligned <em>runs</em>. From the start (the port's tip, already a stub's length out of the node), a run extends straight until it meets an obstacle; at the corners of obstacles, and where it lines up with the target, it branches into perpendicular runs. A path's priority is its length so far, plus the Manhattan distance left, plus a penalty of two border spacings per bend, so the search prefers short paths with few bends, and among those, the one that turns least.</p>
+<figure>
+<svg viewBox="0 0 760 200" role="img" aria-label="A route around an obstacle">
+  <rect class="dg-node" x="250" y="70" width="200" height="50" rx="4"/>
+  <rect x="240" y="60" width="220" height="70" fill="none" class="dg-dash"/>
+  <text class="dg-muted" x="462" y="56">border spacing</text>
+  <circle class="dg-port" cx="300" cy="20" r="5"/>
+  <circle class="dg-port" cx="420" cy="185" r="5"/>
+  <path class="dg-wire faint" d="M300,20 V45 H560 V160 H420 V185" />
+  <path class="dg-wire good" d="M300,20 V45 H230 V160 H420 V185"/>
+  <text class="dg-text" x="40" y="105">fewest bends,</text>
+  <text class="dg-text" x="40" y="121">then shortest</text>
+  <text class="dg-muted" x="575" y="105">longer: rejected</text>
+</svg>
+<figcaption>Obstacles are the nodes grown by their port stubs, kept a border spacing clear. Of the routes around, the search keeps the one with the fewest bends, then the shortest.</figcaption>
+</figure>
+<p>The searches are cheap: in the demo's 75-wire graphs, all of them together take about a millisecond and a half. Almost all routing time goes to the lanes.</p>
+
+<h3 id="memory">2. Memory and rerouting</h3>
+<p>Routing from scratch every time would make wires jump about as nodes move. So the router remembers:</p>
+<ul>
+  <li><strong>Routes.</strong> A remembered route keeps its bends while it still fits (its stubs follow the ports, and nothing new cuts across it). Every <code>shortcutPeriod</code> a remembered route with more than two bends is searched again, and replaced if the new one is shorter by more than two border spacings, so detours the layout no longer needs don't linger.</li>
+  <li><strong>Lanes.</strong> A run that was placed before wants to stay where it was (<code>stableLanes</code>), so a lane keeps its place, and two runs keep their order, unless the layout must change it.</li>
+  <li><strong>What changed.</strong> When <code>route()</code> runs again, only the connections whose ports moved, or that a moved obstacle now comes near, are searched again. Their lanes are laid out again together with the wires near them; a ring of wires beyond those takes part as fixed runs the others keep clear of, and everything farther away keeps its path exactly. Rerouting after one node moves takes about as long as a frame.</li>
+</ul>
+
+<h3 id="runs">3. Runs, limits and trunks</h3>
+<p>For one axis at a time, the router collects every interior <em>run</em>: a segment whose two neighbors run across it, so it can slide sideways without bending anything. Each run gets two pairs of limits:</p>
+<ul>
+  <li><strong>Soft limits</strong>, where it would like to stay: a clearance from the nodes beside it, and stubs of a border spacing at its ends.</li>
+  <li><strong>Hard limits</strong>, which only the lane spacing may push it out to: never into a node, and never so far that it bends a neighboring segment backward.</li>
+</ul>
+<p>Each run also gets a <em>desired place</em>. A Z-shaped run (its neighbors go off on opposite sides) sits best in the middle of its channel; a U-shaped run that wraps round a node stays where the search put it; and a run that was placed before wants to stay there.</p>
+<figure>
+<svg viewBox="0 0 760 214" role="img" aria-label="A trunk shared by connections from one port">
+  <rect class="dg-source" x="70" y="20" width="90" height="26" rx="4"/>
+  <polygon class="dg-port" points="110,48 120,48 115,56"/>
+  <rect class="dg-sink" x="10" y="150" width="70" height="26" rx="4"/>
+  <rect class="dg-sink" x="110" y="150" width="70" height="26" rx="4"/>
+  <rect class="dg-sink" x="210" y="150" width="70" height="26" rx="4"/>
+  <circle class="dg-port" cx="45" cy="144" r="4"/><circle class="dg-port" cx="145" cy="144" r="4"/><circle class="dg-port" cx="245" cy="144" r="4"/>
+  <path class="dg-wire" d="M115,56 V100 H45 V140"/>
+  <path class="dg-wire" d="M115,56 V100 H145 V140"/>
+  <path class="dg-wire" d="M115,56 V100 H245 V140"/>
+  <text class="dg-text" x="30" y="94">one trunk</text>
+  <rect class="dg-source" x="420" y="20" width="70" height="26" rx="4"/>
+  <rect class="dg-source" x="610" y="20" width="70" height="26" rx="4"/>
+  <polygon class="dg-port" points="450,48 460,48 455,56"/><polygon class="dg-port" points="640,48 650,48 645,56"/>
+  <rect class="dg-sink" x="520" y="150" width="70" height="26" rx="4"/>
+  <rect class="dg-sink" x="690" y="150" width="60" height="26" rx="4"/>
+  <circle class="dg-port" cx="555" cy="144" r="4"/><circle class="dg-port" cx="720" cy="144" r="4"/>
+  <path class="dg-wire" d="M455,56 V92 H555 V140"/>
+  <path class="dg-wire" d="M455,56 V102 H720 V140"/>
+  <path class="dg-wire hot" d="M645,56 V112 H555 V140"/>
+  <text class="dg-muted" x="420" y="204">no shared port, so no shared trunk: kept a lane apart</text>
+</svg>
+<figcaption>Runs next to the same port, on the same line, form one <em>trunk</em> and move as one. Every run of a trunk must share one port: a plain elbow's middle run sits next to both its ports, and without that rule it would chain wires that share nothing into one line.</figcaption>
+</figure>
+
+<h3 id="order">4. Ordering lanes</h3>
+<p>Two runs <em>conflict</em> when they belong to different trunks, overlap along the axis (or end within about a lane of each other, which still reads as one line) and could come within reach of each other across it. Every conflicting pair must end up at least <code>laneSpacing</code> apart, so first the router decides which of each pair goes first.</p>
+<p>Each pair votes for the order in which fewer of the two runs' stubs cross the other run; if both were placed before, they vote to keep the order they had, since swapping lanes is a visible jump. A Copeland count over the votes turns them into one consistent order. If that order cannot fit (say, two runs both wanting to pass the same side of a fixed stub, with room for only one), a repair step moves the run that pushed another past its limit to just after it, while that lessens the overshoot; failing that, the runs are assigned to lanes by interval coloring.</p>
+
+<h3 id="placement">5. Placing lanes exactly</h3>
+<p>With an order fixed, placing the lanes is a small quadratic program, one per axis. With <span class="math"><i>y<sub>i</sub></i></span> each run's place across and <span class="math"><i>d<sub>i</sub></i></span> its desired place:</p>
+<p class="math" style="margin-left:2em">minimize &nbsp;Σ<sub><i>i</i></sub> (<i>y<sub>i</sub></i> − <i>d<sub>i</sub></i>)²<br>
+subject to &nbsp;<i>y<sub>j</sub></i> − <i>y<sub>i</sub></i> ≥ laneSpacing &nbsp;for each ordered conflicting pair (<i>i</i>, <i>j</i>),<br>
+and &nbsp;lo<sub><i>i</i></sub> ≤ <i>y<sub>i</sub></i> ≤ hi<sub><i>i</i></sub> &nbsp;(the hard limits).</p>
+<p>The router solves it exactly with <strong>VPSC</strong>, the <em>variable placement with separation constraints</em> algorithm of Dwyer, Marriott and Stuckey, also used for node overlap removal and by libavoid. Runs held together by tight constraints form <em>blocks</em> that move as one, each to the weighted mean of its members' desired places. Blocks merge across violated constraints until none is violated; then any block holding a part that would rather move away (a negative Lagrange multiplier on one of its constraints) is split there, and the merging repeats, until no block wants to split. The answer is the true optimum, not an approximation.</p>
+<figure>
+<svg viewBox="0 0 760 170" role="img" aria-label="VPSC blocks">
+  <text class="dg-muted" x="20" y="20">desired places</text>
+  <line x1="20" y1="40" x2="740" y2="40" stroke="var(--rule)"/>
+  <g fill="var(--muted)"><circle cx="300" cy="40" r="5"/><circle cx="312" cy="40" r="5"/><circle cx="324" cy="40" r="5"/><circle cx="560" cy="40" r="5"/></g>
+  <text class="dg-muted" x="20" y="88">after VPSC</text>
+  <line x1="20" y1="110" x2="740" y2="110" stroke="var(--rule)"/>
+  <rect x="256" y="96" width="136" height="28" rx="14" fill="var(--accent-soft)" stroke="var(--accent)"/>
+  <g fill="var(--accent)"><circle cx="272" cy="110" r="5"/><circle cx="324" cy="110" r="5"/><circle cx="376" cy="110" r="5"/></g>
+  <circle cx="560" cy="110" r="5" fill="var(--good)"/>
+  <text class="dg-text" x="270" y="150">one block: centered on its members' wishes,</text>
+  <text class="dg-text" x="270" y="166">each a lane apart</text>
+  <text class="dg-muted" x="580" y="114">free: stays put</text>
+</svg>
+<figcaption>Three runs that want nearly the same place form a block and center on their wishes; a run with room stays where it wants to be.</figcaption>
+</figure>
+<p>Two details keep it fast. Runs that never move, such as port stubs and the wires outside an incremental reroute, are not variables: a gap to one is only a limit on the run beside it, so the problem breaks into many small independent groups. And each run's limits come from looking up only the nodes in its range, from the nodes sorted along each axis.</p>
+<p>Where a channel is too narrow for its lanes, the solver keeps the lane spacing and lets the limits give way; the hard limits are then applied, so a run never enters a node. That leaves the lanes in the middle a lane apart and those at the edges stacked against the walls, until the springs of stage 8 share the room out evenly.</p>
+
+<h3 id="legs">6. Splitting port legs</h3>
+<p>A path's first and last runs (its <em>legs</em>) lie on their ports' lines and cannot slide. A long leg that runs alongside another wire, closer than a lane, would stay crowded. So the router can <em>split</em> it a border spacing out from the port: a short jog by the port, and the rest of the leg becomes an interior run that slides into a lane like any other.</p>
+<figure>
+<svg viewBox="0 0 760 210" role="img" aria-label="Splitting a crowded port leg">
+  <text class="dg-text" x="20" y="18" font-weight="600">crowded</text>
+  <rect class="dg-node" x="60" y="30" width="80" height="24" rx="4"/>
+  <polygon class="dg-port" points="95,56 105,56 100,64"/>
+  <rect class="dg-sink" x="70" y="176" width="80" height="24" rx="4"/>
+  <circle class="dg-port" cx="104" cy="170" r="4"/>
+  <path class="dg-wire hot" d="M100,64 V166"/>
+  <path class="dg-wire hot" d="M260,80 H104 V140 H260"/>
+  <text class="dg-muted" x="150" y="114">4px apart</text>
+  <text class="dg-text" x="420" y="18" font-weight="600">leg split, then laid out</text>
+  <rect class="dg-node" x="460" y="30" width="80" height="24" rx="4"/>
+  <polygon class="dg-port" points="495,56 505,56 500,64"/>
+  <rect class="dg-sink" x="470" y="176" width="80" height="24" rx="4"/>
+  <circle class="dg-port" cx="504" cy="170" r="4"/>
+  <path class="dg-wire good" d="M500,64 V72 H486 V156 H504 V166"/>
+  <path class="dg-wire" d="M660,84 H504 V140 H660"/>
+  <text class="dg-muted" x="420" y="68" text-anchor="end">jog by the port</text>
+  <text class="dg-muted" x="476" y="118" text-anchor="end">the rest slides into a lane</text>
+</svg>
+<figcaption>Splitting costs two bends, so it is a trial, not a rule.</figcaption>
+</figure>
+<p>The router lays the lanes out three ways and keeps the least crowded: with no splits; with every crowded leg split; and with only the legs whose connections came out less crowded in the second. Each trial lays out only the connections near the split legs, with a ring of wires beyond them held fixed, and the rest left as they were. A layout's score is how crowded it is (for each pair of parallel runs of different wires closer than a lane: their overlap times how much closer) plus a quarter of a lane spacing squared per bend, so a split that barely helps is not worth its two bends.</p>
+
+<h3 id="recrowd">7. Searching around crowding</h3>
+<p>Where runs are still closer than a lane after the best layout, the channel may simply be too narrow for the wires the search sent through it. The router marks those spots as costly regions and searches the connections there again: a run along that channel costs extra for its length inside the spot, so the search may pick a roomier channel. The lanes are laid out again with the new routes, and the result is kept (and its routes remembered) only if it is less crowded. You can use costly regions yourself through <code>router.evaluate(from, to, direction, costly)</code>.</p>
+
+<h3 id="spread">8. Spreading lanes evenly</h3>
+<p>Lanes a bare lane spacing apart are legible but tight, and in a channel too narrow for them some are stacked at its edges. Both are fixed by <strong>springs</strong> between neighboring lanes. A sweep line goes through the runs along x, then the runs along y (which by then end where the first pass moved them), then the runs along x again, since their ends have moved in turn. The sweep keeps the lanes it is passing in order across: whenever two become neighbors, with nothing between them, and lie within <code>laneCapture</code> lane spacings of each other, a spring joins them. Every spring would like its lanes <code>laneSpread</code> lane spacings apart, pushing when they are closer and pulling when they are farther, and each lane is pulled weakly toward where the solver put it. A spring's strength <i>k<sub>ij</sub></i> grows with the length <i>a</i> its two runs lie alongside each other, saturating as <i>a</i> / (<i>a</i> + spread): a neighbor that only touches a run barely pushes it, while neighbors alongside for a good length push alike, so a squeezed chain of them still shares its room evenly. It also fades from full at the spread to nothing at the capture distance, by the gap its lanes started at, so a run drifting through the capture distance changes the spread smoothly rather than with a jump.</p>
+<p class="math" style="margin-left:2em">minimize &nbsp;Σ<sub><i>i</i></sub> (<i>y<sub>i</sub></i> − <i>d<sub>i</sub></i>)² + Σ<sub>springs (<i>i</i>, <i>j</i>)</sub> <i>k<sub>ij</sub></i> (<i>y<sub>j</sub></i> − <i>y<sub>i</sub></i> − spread)²</p>
+<p>The nodes' edges join the sweep as entries that never move, so a run near a node is pushed off it, out to <code>nodeGap</code> (the border spacing by default; set it to the spread gap to space runs as far from nodes as from each other). A spring to a node edge, or to a run that never moves such as a port stub, only pushes, never pulls; which of them a run presses is found by trying, from none, until the set settles. Each lane is kept between its neighbors, no nearer a node than it was, and short of the far end of each segment beside it, so the spread never bends a segment backward. Two lanes a spring joins never come nearer than they were or half a lane spacing, whichever is less: the sweep builds a graph rather than a chain, and a run with more neighbors on one side is pushed harder from that side. With springs up to strength 30 against a pull of 1, a group in a wide channel comes out evenly at the spread. In a channel too narrow for it, the chain of springs is squeezed between the nodes' edges, and equal springs share the room about equally, the edges included: the lanes end up evenly closer than a lane, rather than a lane apart in the middle and on top of each other at the edges. The springs are solved by projected Gauss–Seidel: each lane in turn moves to the balance of its springs and its pull, a closed-form step, clamped to its limits, until nothing moves by more than a hundredth of a pixel. If the spread brings new lanes within reach, the sweep runs again. Runs that share a port get no spring, since they may share a line, and U-shaped runs stay put, since they would leave the node they wrap round.</p>
+<p>The trial layouts of stages 6 and 7 are compared before spreading; the spread runs once, on the layout that was chosen. The optional <code>laneMotion</code> feature then animates runs gliding to these places, keeping the closer gaps the springs left in narrow channels.</p>
+
+<h3 id="playground">Lane playground</h3>
+<p>Five wires cross the same channel, past a node in the middle. Drag the nodes and change the settings: this runs the library's router live.</p>
+<div class="playground">
+  <div class="controls">
+    <label>Lane spacing <input type="range" id="pg-spacing" min="4" max="24" step="1" value="10"><output id="pg-spacing-out">10 px</output></label>
+    <label>Lane spread <input type="range" id="pg-spread" min="1" max="4" step="0.25" value="2"><output id="pg-spread-out">2 ×</output></label>
+    <label><input type="checkbox" id="pg-separate" checked> Separate lanes</label>
+    <button id="pg-shuffle">Shuffle targets</button>
+  </div>
+  <svg id="pg" viewBox="0 0 760 360" aria-label="Lane playground"></svg>
+  <div class="stats" id="pg-stats"></div>
+</div>
+
+<h3 id="when">When to route</h3>
+<p>Routing is meant to run when the graph changes, not on every animation frame: when the first layout comes to rest, when a dragged node is let go, and when the layout settles after a change. While nodes move, draw the wires however suits. The demo draws a plain elbow between the ports of any wire whose ports moved since it was routed, and dots every wire while a drag is in progress. Because the router remembers its last routing, calling <code>routePortLinks</code> again after a small change reroutes only what is near it.</p>
+
+<h2 id="api">API reference</h2>
+<p>For forceSimulation, forceLink, forceManyBody, forceCollide, forceCenter, forceX, forceY and forceRadial, see the <a href="https://d3js.org/d3-force">d3-force documentation</a>. They work the same here.</p>
+
+<h3 id="api-ports">Ports</h3>
+<p>A node is <code>{x, y, width, height, inputs, outputs, portLength, flow}</code>, centered at (<i>x</i>, <i>y</i>). A link is <code>{source, sourcePort, target, targetPort}</code>.</p>
+<dl class="api">
+  <dt>portPosition(node, type, index)</dt>
+  <dd>The [<i>x</i>, <i>y</i>] of a node's input port (<i>type</i> "input") or output port ("output") at <i>index</i>. Ports are spaced evenly along the node's top (inputs) or bottom (outputs) edge, at the end of a stub <code>node.portLength</code> long (default 0). When <code>node.flow</code> is "right", inputs are spaced down the left edge and outputs down the right edge.</dd>
+  <dt>flowsRight(node) · flowDirection(node)</dt>
+  <dd>Whether <code>node.flow</code> is "right"; and the way wires leave the node's outputs: "east" when it flows right, otherwise "south".</dd>
+  <dt>nodeBox(node)</dt>
+  <dd>The node's rectangle, <code>{x, y, width, height}</code>, with <i>x</i> and <i>y</i> its top-left corner.</dd>
+  <dt>portBox(node)</dt>
+  <dd>The node's rectangle extended by its port stubs on the sides that have ports. The router uses these as obstacles, so wires keep clear of ports too.</dd>
+  <dt>routePortLinks(router, nodes, links)</dt>
+  <dd>Sets the router's obstacles to the nodes' port boxes, sets each link's <code>from</code> and <code>to</code> to its ports and its <code>direction</code> to its source's flow direction, and routes the links into <code>link.path</code>. Returns what <code>router.route</code> returns.</dd>
+</dl>
+
+<h3 id="api-forces">Forces</h3>
+<dl class="api">
+  <dt>forcePortLink(links)</dt>
+  <dd>A spring between each link's ports, like forceLink, with the same <code>id</code>, <code>strength</code>, <code>distance</code> (default 30) and <code>iterations</code>. <code>angleStrength(strength)</code> (default 0.1) turns each link toward <code>direction(direction)</code> (default: the source's flow, [0, 1] down or [1, 0] right). A distance or direction accessor that returns null keeps the link's length or heading as it is when the force is initialized.</dd>
+  <dt>forceBuoyancy()</dt>
+  <dd>Pulls each node along <code>angle(angle)</code> (default null: along each node's flow) with <code>strength(strength)</code> (default 1) times its buoyancy: 1 sinks, 0 is neutral, −1 floats. By default a node's buoyancy is <code>node.buoyancy</code> if set; otherwise sources float and sinks sink.</dd>
+  <dt>forceBox(x0, y0, x1, y1)</dt>
+  <dd>Keeps each node's rectangle, its port stubs and <code>margin(margin)</code> (default 0) inside the box; leave about two router border spacings so wires can pass between nodes and the walls. The walls push nearby nodes away, falling off with the cube of the distance (<code>strength</code>, default 1000; <code>distanceMin</code>, default 10). <code>clamp(false)</code> keeps only the push. <code>extent()</code> returns [[<i>x0</i>, <i>y0</i>], [<i>x1</i>, <i>y1</i>]]. Add it last.</dd>
+</dl>
+
+<h3 id="api-router">Router</h3>
+<p><code>orthogonalRouter()</code> returns a router. It routes connections <code>{from, to, direction, path}</code>, where <i>direction</i> ("south", "north", "east" or "west") is the way the wire leaves <i>from</i> and enters <i>to</i>.</p>
+<h4>Obstacles and bounds</h4>
+<dl class="api">
+  <dt>router.obstacles(boxes)</dt><dd>The boxes <code>{x, y, width, height}</code> that routes go around.</dd>
+  <dt>router.bounds([[x0, y0], [x1, y1]])</dt><dd>Keeps routes inside a region whose edges act as obstacles. Pass the box force's extent. null (the default) means no bounds.</dd>
+  <dt>router.borderSpacing(spacing)</dt><dd>The clearance kept from obstacles and the length of port stubs (default 10).</dd>
+</dl>
+<h4>Routing</h4>
+<dl class="api">
+  <dt>router.route(connections)</dt><dd>Sets each connection's <code>path</code>. Returns false, and leaves the paths as they are, when nothing it depends on has changed.</dd>
+  <dt>router.evaluate(from, to, direction[, costly])</dt><dd>Searches one route. <i>costly</i> lists regions <code>{axis, a0, a1, lo, hi, weight}</code>: a run along <i>axis</i> (0: x, 1: y) lying across between <i>lo</i> and <i>hi</i> costs <i>weight</i> times its length between <i>a0</i> and <i>a1</i> on top of its length.</dd>
+  <dt>router.routeMemory(memory)</dt><dd>Keeps each route's bends while they still fit (on by default).</dd>
+  <dt>router.shortcutPeriod(seconds)</dt><dd>How often a remembered route with more than two bends is searched again (default 1). Infinity turns this off.</dd>
+  <dt>router.optimizePeriod(seconds)</dt><dd>Re-optimizes routes at most this often while the layout moves (default 0: every route).</dd>
+  <dt>router.invalidate()</dt><dd>Makes the next route() recompute everything. Without it, route() reroutes only what changed and what is near it.</dd>
+</dl>
+<h4>Lanes</h4>
+<dl class="api">
+  <dt>router.separateLanes(separate)</dt><dd>Turns lane separation on or off (on by default).</dd>
+  <dt>router.laneSpacing(spacing)</dt><dd>The minimum gap between lanes (default: the border spacing).</dd>
+  <dt>router.laneSpread(factor)</dt><dd>The gap the springs give runs that share a channel, in lane spacings (default 2).</dd>
+  <dt>router.laneCapture(factor)</dt><dd>How near neighboring runs must lie, in lane spacings, for a spring to join them (default 3); springs fade to nothing at this distance. 0 turns the springs off.</dd>
+  <dt>router.nodeGap(distance)</dt><dd>How far the spread pushes runs off the nodes beside them, in pixels from the obstacle's edge (default: the border spacing).</dd>
+  <dt>router.stableLanes(stable)</dt><dd>Keeps a run where it was while it still may (on by default), but never farther out around a node than the router placed it.</dd>
+</dl>
+<h4>Lane motion</h4>
+<dl class="api">
+  <dt>router.laneMotion(true) · router.stepLanes(seconds, connections)</dt><dd>Lets runs glide to their new places as critically damped springs instead of jumping; <code>stepLanes</code> advances them and returns whether any run is still moving.</dd>
+  <dt>router.laneFrequency(omega) · laneDamping(zeta) · laneAcceleration(a)</dt><dd>The springs' natural frequency (default 8 rad/s), damping ratio (default 1) and acceleration cap (default 300 lane spacings/s²).</dd>
+  <dt>router.nodeSpringStrength(strength) · nodeSpringLength(length)</dt><dd>The springs that push moving runs off nodes closer than <i>length</i> (default 4, and the border spacing).</dd>
+</dl>
+<h4>User routes and helpers</h4>
+<dl class="api">
+  <dt>router.setUserRoute(connection, path) · clearUserRoute(connection) · hasUserRoute(connection)</dt><dd>Keeps a hand-drawn route; its stubs follow the ports as nodes move, as long as they still fit.</dd>
+  <dt>moveSegment(path, k, delta, stub)</dt><dd>Slides run <i>k</i> of <i>path</i> across by <i>delta</i>, in place. Its neighbors stretch, and a port's stub keeps <i>stub</i> of its length at the port.</dd>
+  <dt>tidyPath(path)</dt><dd>Removes repeated and collinear points from a path, in place.</dd>
+  <dt>segmentIntersectsBox(a, b, box)</dt><dd>Whether the segment from <i>a</i> to <i>b</i> crosses <i>box</i>.</dd>
+  <dt>router.debugSprings(true) · router.springList()</dt><dd>Reports the lane and node springs of the lane motion, <code>{kind, from, to, stretch, obstacle}</code>.</dd>
+</dl>
+
+<h2 id="credits">Credits</h2>
+<p>d3-flow-route is a fork of <a href="https://github.com/d3/d3-force">d3-force</a> by Mike Bostock. Lane placement uses the VPSC algorithm from Tim Dwyer, Kim Marriott and Peter J. Stuckey, <em>Fast Node Overlap Removal</em> (Graph Drawing 2005). Released under the ISC license.</p>
+</main>
+</div>
+
+<script type="importmap">{"imports":{
+  "d3-dispatch":"https://cdn.jsdelivr.net/npm/d3-dispatch@3/+esm",
+  "d3-quadtree":"https://cdn.jsdelivr.net/npm/d3-quadtree@3/+esm",
+  "d3-timer":"https://cdn.jsdelivr.net/npm/d3-timer@3/+esm"}}</script>
+<script type="module">
+import {orthogonalRouter, routePortLinks, portPosition, nodeBox} from "../src/index.js";
+
+const NS = "http://www.w3.org/2000/svg";
+const svg = document.getElementById("pg");
+const W = 760, H = 360;
+const el = (name, attrs, parent) => {
+  const e = document.createElementNS(NS, name);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+};
+
+// Five sources along the top, five sinks along the bottom, and one node in the middle that the wires
+// must pass.
+const nodes = [];
+for (let i = 0; i < 5; ++i) nodes.push({kind: "source", x: 110 + i * 120, y: 40, width: 70, height: 26, inputs: 0, outputs: 1, portLength: 9});
+for (let i = 0; i < 5; ++i) nodes.push({kind: "sink", x: 110 + i * 120, y: 320, width: 70, height: 26, inputs: 1, outputs: 0, portLength: 9});
+nodes.push({kind: "node", x: 330, y: 180, width: 200, height: 40, inputs: 0, outputs: 0, portLength: 9});
+let targets = [3, 0, 4, 1, 2];
+let links = [];
+const makeLinks = () => { links = targets.map((t, i) => ({source: nodes[i], target: nodes[5 + t], sourcePort: 0, targetPort: 0})); };
+makeLinks();
+
+const wires = el("g", {}, svg), shapes = el("g", {}, svg);
+function draw() {
+  const spacing = +document.getElementById("pg-spacing").value, spread = +document.getElementById("pg-spread").value;
+  document.getElementById("pg-spacing-out").textContent = spacing + " px";
+  document.getElementById("pg-spread-out").textContent = spread + " ×";
+  const router = orthogonalRouter().borderSpacing(10).laneSpacing(spacing).laneSpread(spread)
+      .separateLanes(document.getElementById("pg-separate").checked).bounds([[6, 6], [W - 6, H - 6]]);
+  const t0 = performance.now();
+  routePortLinks(router, nodes, links);
+  const ms = performance.now() - t0;
+  wires.replaceChildren();
+  for (const l of links) el("polyline", {class: "dg-wire", points: l.path.map(p => p.join(",")).join(" ")}, wires);
+  shapes.replaceChildren();
+  nodes.forEach(n => {
+    const b = nodeBox(n), g = el("g", {class: "pg-node"}, shapes);
+    el("rect", {class: n.kind === "source" ? "dg-source" : n.kind === "sink" ? "dg-sink" : "dg-node", x: b.x, y: b.y, width: b.width, height: b.height, rx: 4}, g);
+    if (n.outputs) { const [x, y] = portPosition(n, "output", 0); el("polygon", {class: "dg-port", points: `${x - 5},${y - 8} ${x + 5},${y - 8} ${x},${y}`}, g); }
+    if (n.inputs) { const [x, y] = portPosition(n, "input", 0); el("circle", {class: "dg-port", cx: x, cy: y + 4, r: 4}, g); }
+    g.addEventListener("pointerdown", e => drag(e, n));
+  });
+  // The closest gap between parallel runs of different wires that overlap.
+  let closest = Infinity;
+  const runs = [];
+  links.forEach((l, c) => l.path.forEach((p, i) => {
+    const q = l.path[i + 1];
+    if (!q || i === 0 || i + 2 === l.path.length) return;
+    const ax = p[1] === q[1] ? 0 : 1;
+    runs.push({c, ax, at: p[1 - ax], lo: Math.min(p[ax], q[ax]), hi: Math.max(p[ax], q[ax])});
+  }));
+  for (let i = 0; i < runs.length; ++i) for (let j = i + 1; j < runs.length; ++j) {
+    const a = runs[i], b = runs[j];
+    if (a.c !== b.c && a.ax === b.ax && Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) > 5) closest = Math.min(closest, Math.abs(a.at - b.at));
+  }
+  document.getElementById("pg-stats").textContent =
+      `Routed in ${ms.toFixed(1)} ms · closest parallel runs: ${closest === Infinity ? "none" : closest.toFixed(1) + " px"} · drag any node`;
+}
+
+function drag(event, n) {
+  event.preventDefault();
+  const pt = e => { const r = svg.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
+  const [x0, y0] = pt(event), nx = n.x, ny = n.y;
+  const move = e => {
+    const [x, y] = pt(e);
+    n.x = Math.max(n.width / 2 + 10, Math.min(W - n.width / 2 - 10, nx + x - x0));
+    n.y = Math.max(n.height / 2 + 20, Math.min(H - n.height / 2 - 20, ny + y - y0));
+    draw();
+  };
+  const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
+  addEventListener("pointermove", move);
+  addEventListener("pointerup", up);
+}
+
+for (const id of ["pg-spacing", "pg-spread", "pg-separate"]) document.getElementById(id).addEventListener("input", draw);
+document.getElementById("pg-shuffle").onclick = () => {
+  for (let i = targets.length - 1; i > 0; --i) { const j = Math.floor(Math.random() * (i + 1)); [targets[i], targets[j]] = [targets[j], targets[i]]; }
+  makeLinks();
+  draw();
+};
+draw();
+</script>
+</body>
+</html>

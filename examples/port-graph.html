@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Port graph: force layout with orthogonal routing</title>
+<style>
+  :root { color-scheme: light; --bg: #f7f7f5; --fg: #222; --node: #e2e2e2; --node-stroke: #8a8a8a; --edge: #5a6b7d; --muted: #999; --port-in: #4a4a4a; --port-out: #4a4a4a; --focus: #1d6fe0;
+    --source: #f4d6d6; --source-stroke: #b85454; --sink: #d6ecd8; --sink-stroke: #5a9460; }
+  :root.dark { color-scheme: dark; --bg: #1d1f21; --fg: #e6e6e6; --node: #3a3a3a; --node-stroke: #9a9a9a; --edge: #9fb0c2; --muted: #777; --focus: #5aa2ff; --port-in: #c8c8c8; --port-out: #c8c8c8;
+    --source: #4f2c2c; --source-stroke: #d98080; --sink: #2f4a33; --sink-stroke: #7fbf86; }
+  body { margin: 0; font: 13px system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  header { display: flex; gap: 16px; align-items: center; padding: 8px 12px; flex-wrap: wrap; }
+  header label { display: flex; gap: 6px; align-items: center; }
+  svg { display: block; width: 100%; user-select: none; height: calc(100vh - 110px); }
+  #tuning { display: flex; gap: 6px 18px; flex-wrap: wrap; padding: 4px 12px 8px; border-bottom: 1px solid var(--muted); }
+  #tuning label { display: grid; grid-template-columns: 9.5em 7em 7.5em; align-items: center; gap: 6px; }
+  #tuning output { font-variant-numeric: tabular-nums; color: var(--muted); }
+  .node rect.body { fill: var(--node); stroke: var(--node-stroke); stroke-width: 1.5; rx: 4; cursor: grab; }
+  .node.source rect.body { fill: var(--source); stroke: var(--source-stroke); }
+  .node.sink rect.body { fill: var(--sink); stroke: var(--sink-stroke); }
+  .node text { fill: var(--fg); font-size: 11px; font-weight: 600; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+  .port { stroke: var(--bg); stroke-width: 1; stroke-linejoin: round; } .port.in { fill: var(--port-in); } .port.out { fill: var(--port-out); }
+  .link { fill: none; stroke: var(--edge); stroke-width: 2; stroke-linejoin: round; opacity: 0.55; }
+  .link.user { stroke-dasharray: 6 3; }
+  .link.pending { stroke-dasharray: 2 4; }
+  .hit { fill: none; stroke: transparent; stroke-width: 10; cursor: move; }
+  .halo { fill: none; stroke: none; stroke-width: 9; stroke-linejoin: round; stroke-linecap: round; }
+  .wire.focus .link { stroke: var(--focus); stroke-width: 3.5; opacity: 1; }
+  .wire.focus .halo { stroke: var(--bg); }
+  .port.focus { stroke: var(--focus); stroke-width: 1.5; }
+  .port-hit { fill: transparent; cursor: pointer; }
+  /* A solid light orange band with darker orange dots along it. */
+  .bounds { fill: none; stroke: var(--muted); stroke-dasharray: 4 4; }
+</style>
+<header>
+  <button id="shuffle">New graph</button>
+  <button id="reheat">Reheat</button>
+  <button id="reroute" title="Route every wire again where the nodes are now">Reroute</button>
+  <label title="Which way data flows through the graph">Flow <select id="flow"><option value="down">Top-down</option><option value="right">Left-right</option></select></label>
+  <label title="While a node is dragged, every other node stays where it is"><input type="checkbox" id="lock"> Lock stationary nodes</label>
+  <label><input type="checkbox" id="dark"> Dark mode</label>
+  <span id="status"></span>
+  <span style="color: var(--muted)">Drag a node to move it (it stays pinned; with Lock stationary nodes, nothing else moves); wires are routed again when you let go; drag a wire's run to reroute it by hand; double-click a node to unpin it.</span>
+</header>
+<div id="tuning" title="How the router spreads the wires' runs"></div>
+<svg id="svg"></svg>
+<script type="importmap">{"imports":{
+  "d3-dispatch":"https://cdn.jsdelivr.net/npm/d3-dispatch@3/+esm",
+  "d3-quadtree":"https://cdn.jsdelivr.net/npm/d3-quadtree@3/+esm",
+  "d3-timer":"https://cdn.jsdelivr.net/npm/d3-timer@3/+esm"}}</script>
+<script type="module">
+import {forceBox, forceBuoyancy, forceCollide, forceManyBody, forcePortLink, forceSimulation, moveSegment, nodeBox, orthogonalRouter, portPosition, routePortLinks} from "../src/index.js";
+
+const svg = document.getElementById("svg");
+const NS = "http://www.w3.org/2000/svg";
+const el = (name, attrs = {}, parent) => {
+  const e = document.createElementNS(NS, name);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+};
+
+let seed = 7;
+const random = () => (seed = (1664525 * seed + 1013904223) % 4294967296) / 4294967296;
+const pick = array => array[Math.floor(random() * array.length)];
+
+// A layered dataflow: sources (outputs only), steps (inputs and outputs) and sinks (inputs only).
+// Every input port takes links from output ports of earlier layers: usually one, but some take two or
+// three (fan-in), and some links leave an output port that already feeds another (fan-out, up to four).
+function makeGraph() {
+  const layers = [7, 9, 9, 7], nodes = [], links = [];
+  layers.forEach((count, layer) => {
+    for (let i = 0; i < count; ++i) {
+      const inputs = layer === 0 ? 0 : 1 + Math.floor(random() * 3);
+      const outputs = layer === layers.length - 1 ? 0 : 1 + Math.floor(random() * 3);
+      // `long` along the ports' edges, `short` across: wide and low flowing down, narrow and tall flowing right.
+      nodes.push(orient({id: nodes.length, layer, inputs, outputs, long: 28 * Math.max(inputs, outputs, 2) + 20, short: 34, portLength: 13, portGap: 3,
+        name: layer === 0 ? `Source ${i + 1}` : layer === layers.length - 1 ? `Sink ${i + 1}` : "step"}));
+    }
+  });
+  const fed = new Map(); // links from each output port, by "node:port"
+  const load = (n, q) => fed.get(n.id + ":" + q) || 0;
+  for (const target of nodes) {
+    for (let p = 0; p < target.inputs; ++p) {
+      const fanIn = random() < 0.3 ? 2 + Math.floor(random() * 2) : 1;
+      for (let k = 0; k < fanIn; ++k) {
+        // The output ports of earlier layers, at most four links each (any, if all are full); a third of
+        // the time, one that already feeds a link (fan-out).
+        const ports = nodes.filter(n => n.layer < target.layer).flatMap(n => Array.from({length: n.outputs}, (_, q) => [n, q]));
+        const open = ports.filter(([n, q]) => load(n, q) < 4), reuse = open.filter(([n, q]) => load(n, q) > 0);
+        const [source, port] = pick(reuse.length && random() < 0.35 ? reuse : open.length ? open : ports);
+        // No two links between the same pair of ports.
+        if (links.some(l => l.source === source.id && l.sourcePort === port && l.target === target.id && l.targetPort === p)) continue;
+        links.push({source: source.id, sourcePort: port, target: target.id, targetPort: p});
+        fed.set(source.id + ":" + port, load(source, port) + 1);
+      }
+    }
+  }
+  // Number the steps in DAG order: by depth (the longest path from a source), so every step comes after
+  // the steps that feed it. Nodes are made layer by layer and links only go to later layers, so one
+  // pass over them in order sees each node's sources first.
+  for (const n of nodes) n.depth = 0;
+  for (const target of nodes) {
+    for (const link of links) if (link.target === target.id) target.depth = Math.max(target.depth, nodes[link.source].depth + 1);
+  }
+  nodes.filter(n => n.name === "step")
+      .sort((a, b) => a.depth - b.depth || a.id - b.id)
+      .forEach((n, i) => { n.name = `Step ${i + 1}`; });
+  return {nodes, links};
+}
+
+let nodes, links, simulation, router, box;
+// Which way data flows: "down" (inputs on top, outputs below) or "right" (inputs left, outputs right;
+// the nodes stand upright, their labels turned to read upward). See node.flow in ports.js.
+let flow = "down";
+function orient(n) {
+  n.flow = flow;
+  n.width = flow === "right" ? n.short : n.long;
+  n.height = flow === "right" ? n.long : n.short;
+  return n;
+}
+// Whether the user is changing the graph (dragging a node): meanwhile every wire is drawn dotted.
+let editing = false;
+const layer = {bounds: el("rect", {class: "bounds"}, svg), links: el("g", {}, svg), nodes: el("g", {}, svg)};
+
+function bounds() {
+  const r = svg.getBoundingClientRect();
+  return [[20, 20], [Math.max(400, r.width - 20), Math.max(300, r.height - 20)]];
+}
+
+function start() {
+  ({nodes, links} = makeGraph());
+  const [[x0, y0], [x1, y1]] = bounds();
+  // Spread over the whole box to start: across at random, and along the flow by layer (each in its own
+  // band).
+  const depth = Math.max(...nodes.map(n => n.layer)) + 1;
+  nodes.forEach(n => {
+    const across = 0.05 + 0.9 * random(), along = 0.05 + 0.9 * (n.layer + 0.2 + 0.6 * random()) / depth;
+    n.x = x0 + (x1 - x0) * (flow === "right" ? along : across);
+    n.y = y0 + (y1 - y0) * (flow === "right" ? across : along);
+  });
+  router = orthogonalRouter().borderSpacing(10);
+  applyTuning();
+  // Nodes and their ports keep two clearances from the walls, so wires can pass between them; the
+  // router keeps wires inside the same region.
+  box = forceBox(x0, y0, x1, y1).margin(2 * router.borderSpacing());
+  router.bounds(box.extent());
+  endRelax();
+  layout();
+}
+
+// Makes the simulation for the nodes where they are, runs it to rest without drawing, and routes once.
+function layout() {
+  if (simulation) simulation.stop();
+  simulation = forceSimulation(nodes)
+      .force("charge", forceManyBody().strength(-1200))
+      .force("collide", forceCollide(d => Math.hypot(d.width, d.height) / 2 + 24))
+      .force("link", forcePortLink(links).id(d => d.id).distance(80).angleStrength(0.15))
+      .force("buoyancy", forceBuoyancy().strength(4))
+      .force("box", box)
+      .stop();
+  // The first layout runs to rest before anything is drawn, and is then routed once.
+  for (const l of links) l.shown = null;
+  while (simulation.alpha() >= simulation.alphaMin()) simulation.tick();
+  simulation.alpha(0).on("tick", tick).on("end", atRest);
+  buildNodes();
+  settle();
+}
+
+// Routing runs only when the graph changes: once the first layout is at rest, when a dragged node is
+// let go, on Reroute, and when the layout comes to rest after Reheat or a resize. While nodes move, the forces run
+// but the wires are not routed: a wire whose ports moved since it was routed is drawn as a plain
+// orthogonal placeholder between them, and every other wire keeps its route. While a node is dragged,
+// every wire is dotted.
+function tick() {
+  for (const l of links) {
+    const from = portPosition(l.source, "output", l.sourcePort || 0), to = portPosition(l.target, "input", l.targetPort || 0);
+    const p = l.path;
+    const routed = p && p.length > 1 && near(p[0], from) && near(p[p.length - 1], to);
+    l.shown = routed ? null : placeholder(from, to);
+  }
+  draw();
+}
+
+// After a drag is let go, the forces run on for a while (relaxing), with the wires whose nodes move
+// drawn as placeholders; when it is over (or the layout comes to rest first), the layout stops and the
+// wires are routed again, so every wire is solid once the change is done. Another drag, Reroute, Reheat
+// or a resize cuts it short (endRelax) and routes in its own time.
+let relaxSeconds = 3; // the Settle time slider
+let relaxTimer = null;
+function relax() {
+  clearTimeout(relaxTimer);
+  relaxTimer = setTimeout(atRest, relaxSeconds * 1000);
+  simulation.restart();
+}
+function endRelax() {
+  if (relaxTimer == null) return;
+  clearTimeout(relaxTimer);
+  relaxTimer = null;
+  simulation.stop();
+}
+function atRest() {
+  endRelax();
+  settle();
+}
+
+// Routes the wires where the nodes are now. The router keeps what it routed last: wires whose ports
+// did not move and that no moved node comes near keep their routes, and only the lanes near what
+// changed are laid out again. `fresh` drops that memory and routes every wire anew (Reroute).
+function settle(fresh) {
+  if (fresh) router.invalidate();
+  routePortLinks(router, nodes, links);
+  for (const l of links) l.shown = null;
+  draw();
+}
+
+function near(a, b) {
+  return Math.abs(a[0] - b[0]) < 0.5 && Math.abs(a[1] - b[1]) < 0.5;
+}
+
+// Down from the output port and up into the input port, with one bend in between, or, when the input
+// is not far enough below, across between the two nodes and back.
+function placeholder(from, to) {
+  // Worked out flowing down; flowing right, the same with x and y swapped.
+  const t = flow === "right" ? p => [p[1], p[0]] : p => p;
+  const [x0, y0] = t(from), [x1, y1] = t(to), s = router.borderSpacing();
+  if (y1 - y0 >= 2 * s) {
+    const ym = (y0 + y1) / 2;
+    return [[x0, y0], [x0, ym], [x1, ym], [x1, y1]].map(t);
+  }
+  const xm = (x0 + x1) / 2;
+  return [[x0, y0], [x0, y0 + s], [xm, y0 + s], [xm, y1 - s], [x1, y1 - s], [x1, y1]].map(t);
+}
+
+function buildNodes() {
+  layer.nodes.replaceChildren();
+  layer.links.replaceChildren(); // the wires make their elements again as they are first drawn
+  for (const l of links) l.wire = null;
+  for (const n of nodes) {
+    // Sources (outputs only) and sinks (inputs only) are colored apart from the steps between them.
+    const role = n.inputs === 0 ? " source" : n.outputs === 0 ? " sink" : "";
+    const g = el("g", {class: "node" + role}, layer.nodes);
+    n.dom = g;
+    n.portDom = {input: [], output: []};
+    el("rect", {class: "body", x: -n.width / 2, y: -n.height / 2, width: n.width, height: n.height}, g);
+    // Ports are drawn flowing down; flowing right, `t` turns each point a quarter turn ([x, y] to
+    // [y, x]: down becomes right, and across stays across).
+    const right = n.flow === "right", t = right ? ([a, b]) => [b, a] : p => p;
+    for (let i = 0; i < n.inputs; ++i) {
+      const [x, y] = t(portPosition({...n, x: 0, y: 0}, "input", i));
+      // A circle a little before the edge the inputs are on; wires meet its outer side.
+      const r = (n.portLength - n.portGap) / 2, [cx, cy] = t([x, y + r]);
+      n.portDom.input.push(el("circle", {class: "port in", cx, cy, r}, g));
+      el("circle", {class: "port-hit", cx, cy, r: 8}, g).__port = {node: n, type: "input", index: i};
+    }
+    for (let i = 0; i < n.outputs; ++i) {
+      const [x, y] = t(portPosition({...n, x: 0, y: 0}, "output", i));
+      // A triangle a little past the edge the outputs are on, pointing along the flow; wires leave its tip.
+      const h = n.portLength - n.portGap, w = h * 0.7, corners = [[x - w, y - h], [x + w, y - h], [x, y]].map(t);
+      n.portDom.output.push(el("path", {class: "port out", d: "M" + corners.join("L") + "Z"}, g));
+      const [hx, hy] = t([x, y - h / 2]);
+      el("circle", {class: "port-hit", cx: hx, cy: hy, r: 8}, g).__port = {node: n, type: "output", index: i};
+    }
+    // Upright nodes have their labels turned to read upward.
+    el("text", right ? {transform: "rotate(-90)"} : {}, g).textContent = n.name;
+    dragNode(g, n);
+  }
+}
+
+// The SVG path of an orthogonal polyline with its corners rounded: each corner is cut back by up to
+// `radius` along both segments (no more than half of either, so short jogs stay clean) and joined with
+// a quadratic curve whose control point is the corner.
+function roundedPath(points, radius) {
+  let d = `M${points[0][0]},${points[0][1]}`;
+  for (let i = 1; i + 1 < points.length; ++i) {
+    const [p, c, n] = [points[i - 1], points[i], points[i + 1]];
+    const lin = Math.hypot(c[0] - p[0], c[1] - p[1]), lout = Math.hypot(n[0] - c[0], n[1] - c[1]);
+    const r = Math.min(radius, lin / 2, lout / 2);
+    if (r <= 0) { d += `L${c[0]},${c[1]}`; continue; }
+    const a = [c[0] + (p[0] - c[0]) * r / lin, c[1] + (p[1] - c[1]) * r / lin];
+    const b = [c[0] + (n[0] - c[0]) * r / lout, c[1] + (n[1] - c[1]) * r / lout];
+    d += `L${a[0]},${a[1]}Q${c[0]},${c[1]} ${b[0]},${b[1]}`;
+  }
+  const last = points[points.length - 1];
+  return d + `L${last[0]},${last[1]}`;
+}
+
+function draw() {
+  const [[x0, y0], [x1, y1]] = box.extent();
+  Object.entries({x: x0, y: y0, width: x1 - x0, height: y1 - y0}).forEach(([k, v]) => layer.bounds.setAttribute(k, v));
+  for (const n of nodes) n.dom.setAttribute("transform", `translate(${n.x},${n.y})`);
+  // Each wire's elements are made once and then only updated: what changed of its path and its class.
+  for (const link of links) {
+    if (!link.wire) {
+      const g = el("g", {class: "wire"}, layer.links);
+      link.wire = {g, halo: el("path", {class: "halo"}, g), line: el("path", {class: "link"}, g), hit: el("path", {class: "hit"}, g), d: null, cls: null};
+      link.wire.hit.__link = link;
+      dragRun(link.wire.hit, link);
+    }
+    const w = link.wire, path = link.shown || link.path, visible = !!path && path.length >= 2;
+    link.dom = visible ? w.g : null;
+    w.g.style.display = visible ? "" : "none";
+    if (!visible) continue;
+    const d = roundedPath(path, 6), cls = "link" + (editing ? " pending" : router.hasUserRoute(link) ? " user" : "");
+    if (d !== w.d) for (const e of [w.halo, w.line, w.hit]) e.setAttribute("d", d);
+    if (cls !== w.cls) w.line.setAttribute("class", cls);
+    w.d = d;
+    w.cls = cls;
+  }
+  updateFocus();
+  document.getElementById("status").textContent = `alpha ${simulation.alpha().toFixed(3)} · searches ${router.searchCount()}`;
+}
+
+// The wires under the pointer are focused: the wire itself, or every wire leaving or entering the port
+// under it. Focused wires are drawn on top, thicker and in the accent color over a halo, with the ports
+// at their ends outlined. The wires are redrawn on every tick, so what is under the pointer is looked
+// up again after each redraw as well as when the pointer moves.
+let focused = new Set(), lastPointer = null;
+function linksAt(port) {
+  return links.filter(l => port.type === "output"
+      ? l.source === port.node && (l.sourcePort || 0) === port.index
+      : l.target === port.node && (l.targetPort || 0) === port.index);
+}
+function updateFocus() {
+  const under = lastPointer && document.elementFromPoint(lastPointer[0], lastPointer[1]);
+  const now = new Set(dragging ? [dragging] : under && under.__link ? [under.__link] : under && under.__port ? linksAt(under.__port) : []);
+  for (const l of focused) if (!now.has(l)) setPorts(l, false);
+  focused = now;
+  for (const l of links) if (l.dom) l.dom.classList.toggle("focus", focused.has(l));
+  for (const l of focused) {
+    if (l.dom) layer.links.appendChild(l.dom);
+    setPorts(l, true);
+  }
+}
+function setPorts(link, on) {
+  const out = link.source.portDom && link.source.portDom.output[link.sourcePort || 0];
+  const inp = link.target.portDom && link.target.portDom.input[link.targetPort || 0];
+  for (const e of [out, inp]) if (e) e.classList.toggle("focus", on);
+}
+let dragging = null;
+svg.addEventListener("pointermove", e => { lastPointer = [e.clientX, e.clientY]; updateFocus(); });
+svg.addEventListener("pointerleave", () => { lastPointer = null; if (!dragging) updateFocus(); });
+
+function pointer(event) {
+  const r = svg.getBoundingClientRect();
+  return [event.clientX - r.left, event.clientY - r.top];
+}
+
+// While a node is dragged the layout's forces run (with "Lock stationary nodes", every other node is pinned
+// where it is, so only the dragged node and its wires move). On release the wires are routed again;
+// then, unless locked, the forces run on for relaxSeconds (relax) and the wires are routed once more.
+function dragNode(g, n) {
+  g.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const id = event.pointerId, [px, py] = pointer(event), dx = n.x - px, dy = n.y - py;
+    const locked = document.getElementById("lock").checked;
+    endRelax();
+    editing = true;
+    const held = locked ? nodes.filter(o => o !== n).map(o => [o, o.fx, o.fy]) : [];
+    for (const [o] of held) o.fx = o.x, o.fy = o.y;
+    simulation.alphaTarget(0.3).restart();
+    // On the window, not the node: the node trails the pointer by a tick, so a fast move leaves it
+    // behind, and a pointer capture on the node does not reliably keep the events coming.
+    const move = e => { if (e.pointerId !== id) return; const [x, y] = pointer(e); n.fx = x + dx; n.fy = y + dy; };
+    const up = e => {
+      if (e.pointerId !== id) return;
+      editing = false;
+      simulation.alphaTarget(0);
+      for (const [o, fx, fy] of held) o.fx = fx, o.fy = fy; // back as they were (pinned or free)
+      n.x = n.fx, n.y = n.fy; // where the pointer left it, not where the last tick put it
+      const alpha = simulation.alpha();
+      simulation.stop();
+      settle();
+      if (locked) {
+        // Locked, nothing else moves: the layout stays stopped (a last tick would still let the
+        // collision force push apart nodes the dragged one was dropped on).
+        for (const o of nodes) o.vx = o.vy = 0;
+        simulation.alpha(0);
+      } else {
+        simulation.alpha(alpha);
+        relax();
+      }
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+      removeEventListener("pointercancel", up);
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+    addEventListener("pointercancel", up);
+  });
+  g.addEventListener("dblclick", () => { endRelax(); n.fx = n.fy = null; simulation.alpha(0.3).restart(); }); // routed at rest
+}
+
+// Dragging a wire's interior run slides it across; the router then keeps that route (setUserRoute).
+function dragRun(hit, link) {
+  hit.addEventListener("pointerdown", event => {
+    const [px, py] = pointer(event), path = link.path.map(p => p.slice());
+    let k = -1, best = 6;
+    for (let i = 1; i + 2 < path.length; ++i) {
+      const [a, b] = [path[i], path[i + 1]], horizontal = Math.abs(a[1] - b[1]) < 1e-3;
+      const d = horizontal ? (px >= Math.min(a[0], b[0]) && px <= Math.max(a[0], b[0]) ? Math.abs(py - a[1]) : Infinity)
+                           : (py >= Math.min(a[1], b[1]) && py <= Math.max(a[1], b[1]) ? Math.abs(px - a[0]) : Infinity);
+      if (d < best) best = d, k = i;
+    }
+    if (k < 0) return;
+    event.preventDefault();
+    dragging = link; // stays focused while dragged
+    const horizontal = Math.abs(path[k][1] - path[k + 1][1]) < 1e-3;
+    // On the window, like a node's drag: the pointer may get ahead of the wire.
+    const move = e => {
+      const [x, y] = pointer(e), moved = path.map(p => p.slice());
+      moveSegment(moved, k, horizontal ? y - py : x - px, router.borderSpacing());
+      router.setUserRoute(link, moved);
+      routePortLinks(router, nodes, links);
+      draw();
+    };
+    const up = () => {
+      dragging = null;
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+      updateFocus();
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+  });
+}
+
+// Tuning. `apply` sets it; `relayout` routes the wires again.
+const tuning = [
+  {name: "Settle time", min: 0, max: 10, step: 0.5, value: 3, unit: "s", apply: v => { relaxSeconds = v; }},
+  {name: "Lane spread", min: 1, max: 4, step: 0.1, value: 2, unit: "× spacing", apply: v => router.laneSpread(v), relayout: true}
+];
+function applyTuning() {
+  for (const t of tuning) t.apply(t.value);
+}
+for (const t of tuning) {
+  const label = document.createElement("label"), input = document.createElement("input"), output = document.createElement("output");
+  Object.assign(input, {type: "range", min: t.min, max: t.max, step: t.step, value: t.value});
+  const show = () => { output.textContent = `${t.value} ${t.unit}`; };
+  input.oninput = () => {
+    t.value = +input.value;
+    show();
+    t.apply(t.value);
+    if (t.relayout) settle();
+  };
+  label.append(t.name, input, output);
+  show();
+  document.getElementById("tuning").append(label);
+}
+document.getElementById("dark").onchange = e => document.documentElement.classList.toggle("dark", e.target.checked);
+document.getElementById("shuffle").onclick = () => start();
+// Turning the flow keeps the graph: each node is turned upright (or back), its place mirrored across the
+// box's diagonal (so the layers that ran down now run across), and the layout runs again from there.
+document.getElementById("flow").onchange = e => {
+  flow = e.target.value;
+  endRelax();
+  const [[x0, y0], [x1, y1]] = box.extent();
+  for (const n of nodes) {
+    const u = (n.x - x0) / (x1 - x0), v = (n.y - y0) / (y1 - y0);
+    n.x = x0 + v * (x1 - x0);
+    n.y = y0 + u * (y1 - y0);
+    n.fx = n.fy = null;
+    n.vx = n.vy = 0;
+    orient(n);
+  }
+  for (const l of links) { l.path = null; l.shown = null; router.clearUserRoute(l); }
+  router.invalidate();
+  layout();
+};
+document.getElementById("reheat").onclick = () => { endRelax(); for (const l of links) router.clearUserRoute(l); simulation.alpha(1).restart(); };
+document.getElementById("reroute").onclick = () => { endRelax(); settle(true); };
+addEventListener("resize", () => { endRelax(); box.extent(bounds()); router.bounds(box.extent()); simulation.alpha(0.3).restart(); });
+start();
+window.__graph = () => ({nodes, links, router, simulation});
+</script>

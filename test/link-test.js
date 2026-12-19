@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import {it} from "vitest";
-import {forceLink, forceSimulation} from "d3-force";
+import {forceLink, forceSimulation} from "d3-flow-route";
 
 it("forceLink jiggles coincident linked nodes", () => {
   const a = {x: 0, y: 0}, b = {x: 0, y: 0};

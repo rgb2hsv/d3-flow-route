@@ -6,3 +6,8 @@ export {default as forceRadial} from "./radial.js";
 export {default as forceSimulation} from "./simulation.js";
 export {default as forceX} from "./x.js";
 export {default as forceY} from "./y.js";
+export {default as forceBox} from "./box.js";
+export {default as forceBuoyancy} from "./buoyancy.js";
+export {default as forcePortLink} from "./portLink.js";
+export {portPosition, nodeBox, portBox, routePortLinks, flowsRight, flowDirection} from "./ports.js";
+export {default as orthogonalRouter, moveSegment, tidyPath, segmentIntersectsBox} from "./routing.js";

@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import {it} from "vitest";
-import {forceSimulation} from "d3-force";
+import {forceSimulation} from "d3-flow-route";
 import {assertNodeEqual} from "./asserts.js";
 
 it("forceSimulation() returns a simulation", () => {
