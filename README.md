@@ -7,7 +7,9 @@ d3-flow-route is built on [d3-force](https://github.com/d3/d3-force). It include
 * **Layout forces for port graphs:** springs between ports that turn links to point down the flow, buoyancy that floats sources up and sinks down, and walls that keep nodes and their ports inside a region.
 * **An orthogonal router** that draws each link as horizontal and vertical runs around the nodes, spreads parallel runs into lanes, lets links from one port share a trunk, and keeps routes stable while the layout moves.
 
-See [examples/port-graph.html](./examples/port-graph.html) for an interactive demo. Drag nodes, drag a wire's run to reroute it by hand, hover a wire or port to highlight it, switch the flow between top-down and left-right, and tune the settle time and lane spread.
+[![A port graph laid out and routed by d3-flow-route: sources at the top, sinks at the bottom, and every wire drawn as horizontal and vertical runs between them](./examples/port-graph.png)](https://rgb2hsv.github.io/d3-flow-route/examples/port-graph.html)
+
+[Try the interactive demo](https://rgb2hsv.github.io/d3-flow-route/examples/port-graph.html) ([source](./examples/port-graph.html)). Drag nodes, drag a wire's run to reroute it by hand, hover a wire or port to highlight it, switch the flow between top-down and left-right, and tune the settle time and lane spread. The [documentation page](https://rgb2hsv.github.io/d3-flow-route/) explains how the layout and the router work, with figures and a lane playground.
 
 ## Quick start
 
