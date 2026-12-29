@@ -1,0 +1,290 @@
+\section{Force Computations}
+\label{sec:forces}
+
+This appendix gives each force as the code computes it, in the order in which the forces run, then what
+follows from it. A script in the repository checks the formulas against the library.
+\Cref{fig:profiles} compares the forces that depend on a distance.
+
+\paragraph{Notation.}
+Node $i$ has position $\vect{x}_i$ and velocity $\vect{v}_i$. Forces do not have masses: each adds
+some $\Delta\vect{v}$, in pixels per tick, to the velocity. $\hat{\vect{x}} = \vect{x} + \vect{v}$
+is the \emph{predicted} position, where a node would be after this tick without friction. Some forces use $\vect{x}$ and some
+use $\hat{\vect{x}}$. The values of all constants are in \cref{tab:constants}.
+
+\subsection{Integration and Cooling}
+\label{sec:integration}
+
+\paragraph{Temperature.}
+At the start of tick $t$, $\alpha \leftarrow \alpha + (\alpha^* - \alpha)\,\delta$, with
+$\delta = 1 - 0.001^{1/300} \approx 0.0228$. With the usual target $\alpha^* = 0$, this gives $\alpha_t = (1 - \delta)^t$, which
+reaches 0.001 after 300 ticks. During a drag, $\alpha^* = 0.3$ keeps the layout moving.
+
+\paragraph{Friction.}
+With $\vect{a}$ the sum of all $\Delta\vect{v}$ of a tick, \cref{eq:step} is
+\begin{equation}
+  \vect{v}_{t+1} = \keep\,(\vect{v}_t + \vect{a}_t), \qquad \vect{x}_{t+1} = \vect{x}_t + \vect{v}_{t+1} ,
+  \label{eq:integration}
+\end{equation}
+a semi-implicit Euler step of length 1 with friction. Under a constant $\vect{a}$ the velocity tends to
+\begin{equation}
+  \vect{v}_\infty = \frac{\keep}{1 - \keep}\, \vect{a} = 1.5\, \vect{a} .
+  \label{eq:terminal}
+\end{equation}
+Friction is strong: a node forgets 40\% of its velocity on each tick. So a force acts less like an acceleration than like a speed.
+
+\paragraph{How far a force can carry a node.}
+A force $\alpha\vect{f}$ with a constant $\vect{f}$ moves a free node in total by
+\begin{equation}
+  1.5\, \vect{f} \sum_{t=1}^{300} \alpha_t = 1.5\, \vect{f}\; \frac{(1 - \delta)(1 - \alpha_{300})}{\delta}
+    \approx 64\, \vect{f} ,
+  \label{eq:travel}
+\end{equation}
+as the sum is 42.9. Cooling thus sets a budget. On its own, a buoyancy of strength 4 moves a source by 257 pixels in the
+example, a little under a third of the height of the box.
+
+\subsection{Charge}
+\label{sec:charge}
+
+\paragraph{Value.}
+With $\vect{d} = \vect{x}_j - \vect{x}_i$ and $d = \lVert\vect{d}\rVert$, node $j$ gives node $i$
+\begin{equation}
+  \Delta\vect{v}_i = \alpha\, Q_j\, \frac{\vect{d}}{\max(d, d_{\min})\, d} ,
+  \label{eq:charge}
+\end{equation}
+with $Q_j = -1200$ and $d_{\min} = 1$. The code gets the denominator from $d^2$, which it replaces by $\sqrt{d_{\min}^2 d^2}$
+where $d < d_{\min}$. The size is $\lvert Q_j \rvert / d$ outside $d_{\min}$ and constant inside, so two nodes in nearly
+the same place are not thrown apart. If they are in exactly the same place, a random offset of at most $5 \times 10^{-7}$ pixels
+picks a direction.
+
+\paragraph{Energy.}
+Equal charges repel with $1/d$, as charges do in two dimensions, and outside $d_{\min}$
+\begin{equation}
+  U = -\lvert Q \rvert \sum_{i<j} \ln \lVert \vect{x}_j - \vect{x}_i \rVert ,
+  \qquad \Delta\vect{v}_i = -\alpha\, \frac{\partial U}{\partial \vect{x}_i} .
+\end{equation}
+The force falls slowly, so it acts across the whole graph and not only between neighbors.
+
+\paragraph{Approximation.}
+Summing over all pairs would take $O(n^2)$ time. Instead, the nodes are kept in a quadtree~\citep{barnes1986hierarchical}. A cell $c$ stores
+\begin{equation}
+  Q_c = \sum_{j \in c} Q_j, \qquad
+  \vect{x}_c = \frac{\sum_{j \in c} \lvert Q_j \rvert\, \vect{x}_j}{\sum_{j \in c} \lvert Q_j \rvert} ,
+\end{equation}
+and acts as a single node if it looks small from node $i$, that is, if its width is less than $\theta = 0.9$ times
+its distance. Otherwise its four quadrants are looked at in turn. This takes $O(n \log n)$ time when nodes are spread out. An approximated cell does not feel an equal push
+back, so the total momentum is only roughly kept.
+
+\subsection{Collision}
+\label{sec:collision}
+
+\paragraph{Value.}
+Discs $i$ and $j$ with radii from \cref{eq:disc} are compared at their predicted positions. With
+$\vect{d} = \hat{\vect{x}}_i - \hat{\vect{x}}_j$ and overlap $o = R_i + R_j - d > 0$,
+\begin{equation}
+  \Delta\vect{v}_i = \frac{R_j^2}{R_i^2 + R_j^2}\, o\, \frac{\vect{d}}{d} , \qquad
+  \Delta\vect{v}_j = -\frac{R_i^2}{R_i^2 + R_j^2}\, o\, \frac{\vect{d}}{d} .
+  \label{eq:collision}
+\end{equation}
+The shares add up to 1, so the predicted positions end up exactly $R_i + R_j$ apart. The larger disc moves less, as if
+its mass were its area. A quadtree whose cells know their largest radius finds the pairs.
+
+\paragraph{No cooling.}
+This is the one force without a factor $\alpha$. It corrects positions rather than pulling on them, and has to work as well at
+the end as at the start. It still is not exact. Pairs are handled one after another, so a later one can undo an earlier one, and friction
+keeps only 60\% of each correction. What remains is worked off over the next ticks.
+
+\paragraph{Room.}
+Each corner of a node with stubs is at most $\sqrt{(w/2)^2 + (h/2 + \lambda)^2} \le \tfrac12\sqrt{w^2 + h^2} + \lambda$ from its
+center. So the rectangle with stubs keeps at least $c - \lambda$ from the edge of its disc, which gives \cref{eq:gap}.
+
+\subsection{Port Link}
+\label{sec:port-link}
+
+\paragraph{Value.}
+For a wire from port $\vect{p}_s$ of node $s$ to port $\vect{p}_t$ of node $t$, let
+\begin{equation}
+  \vect{r} = (\vect{p}_t + \vect{v}_t) - (\vect{p}_s + \vect{v}_s), \qquad
+  \ell = \lVert\vect{r}\rVert, \qquad \vect{e} = \vect{r}/\ell, \qquad
+  \vect{g} = -k\,(\ell - D)\,\vect{e} + k_\theta\,\ell\,\bigl(\vect{u} - (\vect{u} \cdot \vect{e})\,\vect{e}\bigr) .
+  \label{eq:link-g}
+\end{equation}
+Nodes do not rotate, so a port has the velocity of its node. The two ends share the force by their number of wires, $m_s$ and $m_t$:
+\begin{equation}
+  \Delta\vect{v}_t = \alpha\, \beta\, \vect{g}, \qquad
+  \Delta\vect{v}_s = -\alpha\, (1 - \beta)\, \vect{g}, \qquad
+  \beta = \frac{m_s}{m_s + m_t} .
+  \label{eq:link-share}
+\end{equation}
+The difference $\Delta\vect{v}_t - \Delta\vect{v}_s = \alpha\vect{g}$ is \cref{eq:portlink}. The split is that of action and
+reaction between bodies of mass $m$, since $m_t\,\Delta\vect{v}_t + m_s\,\Delta\vect{v}_s = 0$. A busy node moves little, and those with a single wire
+come to it. The strength $k = 1/\min(m_s, m_t)$ is smaller between two busy nodes, where many springs add up.
+
+Links are handled one after another, and each sees the velocities that those before it have changed.
+
+\paragraph{Stability of the spring.}
+Consider a single link along its own direction, with stretch $z = \ell - D$, relative velocity $v$, and $\kappa = \alpha k$. As
+the spring uses the predicted length, one tick is
+\begin{equation}
+  \begin{pmatrix} z \\ v \end{pmatrix} \leftarrow
+  \begin{pmatrix} 1 - \keep\kappa & \keep(1 - \kappa) \\ -\keep\kappa & \keep(1 - \kappa) \end{pmatrix}
+  \begin{pmatrix} z \\ v \end{pmatrix} .
+\end{equation}
+Its determinant is $\keep(1 - \kappa)$ and its trace $1 + \keep - 2\keep\kappa$. Both eigenvalues are inside the unit circle if and only if
+\begin{equation}
+  0 < \kappa < \frac{2\,(1 + \keep)}{3\,\keep} = \frac{16}{9} .
+  \label{eq:stability}
+\end{equation}
+Since $\alpha \le 1$ and $k \le 1$, a link on its own always settles.
+
+\paragraph{How fast a link turns.}
+Let $\varphi$ be the angle between the link and the flow. The vector $\vect{u} - (\vect{u}\cdot\vect{e})\vect{e}$ lies across the link and has
+length $\sin\varphi$. The ends thus move apart across the link by $\alpha k_\theta \ell \sin\varphi$, which over a link of length
+$\ell$ is a turn by
+\begin{equation}
+  \Delta\dot\varphi = -\alpha\, k_\theta \sin\varphi .
+  \label{eq:turn}
+\end{equation}
+The length has canceled, as intended. With the friction of \cref{eq:terminal}, and for small steps, $\varphi$ changes by $-1.5\,\alpha k_\theta\sin\varphi$ per tick. This has the solution
+\begin{equation}
+  \tan\frac{\varphi_t}{2} = \tan\frac{\varphi_0}{2}\; \exp\Bigl( -1.5\, k_\theta \sum_{\tau \le t} \alpha_\tau \Bigr) ,
+\end{equation}
+where the exponent reaches $-9.7$ at the end of a layout with $k_\theta = 0.15$. A link that is left alone therefore turns
+almost completely, even from nearly upside down. In a graph, other links and the charge hold it back.
+
+If a link points exactly backward, $\sin\varphi = 0$ and there is no way to choose a side. The code detects this and takes a tiny random direction instead.
+
+\paragraph{No energy.}
+The spring has the energy $\tfrac12 k (\ell - D)^2$. The turning term has none. In polar coordinates $(\ell, \varphi)$ it
+has only the component $-k_\theta\ell\sin\varphi$ across the link, and its curl is
+\begin{equation}
+  \frac{1}{\ell}\, \frac{\partial}{\partial \ell} \bigl( \ell \cdot (-k_\theta\, \ell \sin\varphi) \bigr) = -2 k_\theta \sin\varphi \neq 0 .
+  \label{eq:curl}
+\end{equation}
+The natural candidate, $U = k_\theta\,\ell^2(1 - \cos\varphi)$, turns the link in the same way but also shortens it. So the layout as a whole
+does not minimize an energy, and one could in principle build arrangements that keep moving. What makes it stop is
+the cooling. The gain is that direction and length are separate: turning never changes how long a wire is.
+
+\paragraph{Two nodes at rest.}
+For a source above a sink, both 34 pixels high with stubs of 13, the centers are $\ell + 60$ apart. The relative push of the charges is
+$2 \cdot 1200/(\ell + 60)$ and the pull of the spring $\ell - 80$, as $k = 1$. The spring runs after the charge and uses predicted positions, so it
+already sees $\alpha$ times the push as extra stretch. The two balance at
+\begin{equation}
+  (\ell - 80)(\ell + 60) = 2400\,(1 - \alpha) , \qquad \ell \to 10 + \sqrt{7300} \approx 95.4 \quad\text{as } \alpha \to 0 .
+  \label{eq:rest}
+\end{equation}
+The wires of a graph at rest are thus somewhat longer than $D$. A whole cooling ends at 95.2, a little short of the limit, because the forces fade
+before the nodes get there.
+
+\subsection{Buoyancy}
+\label{sec:buoyancy}
+
+\paragraph{Value.}
+Node $i$ moves along its flow by
+\begin{equation}
+  \Delta\vect{v}_i = \alpha\, k_b\, \sigma_i\, \vect{u}, \qquad
+  \sigma_i = \begin{cases}
+    -(F + S)/2F & \text{for one of the $F$ sources,} \\
+    \phantom{-}(F + S)/2S & \text{for one of the $S$ sinks,} \\
+    \phantom{-}0 & \text{otherwise.}
+  \end{cases}
+  \label{eq:buoyancy}
+\end{equation}
+If there are only sources or only sinks, there is nothing to balance, and $\sigma_i = \mp 1$. Nodes that flow down and nodes that flow right are
+balanced separately. An explicit buoyancy on a node replaces $\sigma_i$.
+
+\paragraph{Balance.}
+$\sum_i \sigma_i = -\frac{F+S}{2} + \frac{F+S}{2} = 0$, so buoyancy does not push the graph as a whole, and
+$\sum_i \lvert\sigma_i\rvert = F + S$, so each pull is 1 on average. The energy is that of a uniform field,
+$U = -k_b \sum_i \sigma_i\, \vect{u}\cdot\vect{x}_i$.
+
+\subsection{Box}
+\label{sec:box}
+
+\paragraph{Value.}
+Let $e_i$ be how far node $i$ reaches from its center toward a wall: half its size, its stubs if it has ports on that side,
+and the margin $\mu$. With $q$ the distance between that reach and the wall, each of the four walls pushes inward by
+\begin{equation}
+  \Delta v = \frac{\alpha\, k_w}{\max(q, q_{\min})^3} .
+  \label{eq:wall}
+\end{equation}
+Its energy is $k_w/2q^2$ beyond $q_{\min}$. With $k_w = 1000$ and $q_{\min} = 10$, the push is at most 1 pixel per tick. It fades so fast that it is
+felt only close to a wall.
+
+\paragraph{Clamping.}
+The push alone does not hold against the other forces. So the box also corrects, on each axis and with
+$[l, u]$ the places that the center may take,
+\begin{equation}
+  x \leftarrow \clamp(x, l, u), \qquad
+  v \leftarrow \clamp(x + v, l, u) - x .
+  \label{eq:clamp}
+\end{equation}
+
+\paragraph{Why no node leaves the box.}
+After \cref{eq:clamp}, both $x$ and $x + v$ are in $[l, u]$. If no later force changes $v$, the step of \cref{eq:step} moves the node to
+\begin{equation}
+  x + \keep v = (1 - \keep)\, x + \keep\,(x + v) ,
+\end{equation}
+a point between the two, which is in $[l, u]$ as well. So every free node is inside at every tick, whatever the other forces do, as long as the box is
+the last force. We saw no exception in 30,000 ticks. A pinned node is not covered: it is put where it is pinned.
+
+\begin{figure}[t]
+  \centering
+  \input{figures/profiles}
+  \caption{The size of each force at $\alpha = 1$ against distance, with the settings of the example. Left: between two nodes that are linked by one wire
+    straight down, as a change of their relative velocity, for nodes 34 pixels high and 76 wide. Right: near a wall. Positive values push apart or inward.}
+  \label{fig:profiles}
+\end{figure}
+
+\subsection{Springs Between Lanes}
+\label{sec:lane-springs}
+
+The router's springs (\cref{sec:spreading}) are not part of the simulation. They are solved to rest at once, without velocities or cooling.
+
+\paragraph{Strength.}
+Two runs that face each other along a length $a$ and start at a gap $g$ are joined with
+\begin{equation}
+  k_{ij} = K\, \frac{a}{a + \spread}\; \clamp\!\left( \frac{g_{\max} - g}{g_{\max} - \spread},\, 0,\, 1 \right),
+  \label{eq:lane-strength}
+\end{equation}
+where $K = 30$, $\spread = 2\lane$, and $g_{\max} = 3\lane$. The first factor makes a neighbor that only touches a run count for little. It levels off, so that
+moderate and long neighbors push alike. The second avoids a jump when a run drifts in or out of reach.
+
+\paragraph{Solution.}
+Setting the derivative of \cref{eq:spread} for one run to 0, with the others fixed, gives its step:
+\begin{equation}
+  y_i \leftarrow \clamp\!\left(
+    \frac{d_i + \sum_{j\,\text{after}} k_{ij}\,(y_j - \spread) + \sum_{j\,\text{before}} k_{ij}\,(y_j + \spread)}{1 + \sum_j k_{ij}},\;
+    l_i',\, u_i' \right) .
+  \label{eq:gauss-seidel}
+\end{equation}
+The limits $l_i'$ and $u_i'$ are the tightest of the run's own and those that its neighbors set at that moment: it does not come closer to a neighbor than it was, or than
+$\lane/2$ if that is less. Edges of nodes and legs do not move and only push. They enter the sums only while the run is closer to them than their rest length, which is $\clear$ for a node
+and $\spread$ for a leg. The energy is a strictly convex quadratic, and each step lowers it or leaves it.
+
+\paragraph{Sharing a narrow channel.}
+Let $m$ lanes lie between two nodes $G$ apart, facing each other along their whole length, so that all springs have the same strength and their pull toward $d_i$ can be
+neglected ($K \gg 1$). In a balance every spring then carries the same force, so each is short of its rest length by the same amount $\eta$. The gaps
+between lanes are $\spread - \eta$ and those at the nodes $\clear - \eta$. They add up to $G$, which gives
+\begin{equation}
+  \eta = \frac{(m - 1)\,\spread + 2\clear - G}{m + 1} .
+  \label{eq:squeeze}
+\end{equation}
+In \cref{fig:channel}~(b), $m = 7$ and $G = 50$ give $\eta = 11.25$. The gap at the nodes would be negative, so the outer lanes stop at their hard limit, 1 pixel from the
+node. The other six gaps share the remaining 48 pixels: 8.0 each. The router gives 7.8 to 8.1. Between lanes the sharing is even. At the nodes it is not, unless their rest length is
+set to $\spread$ as well.
+
+\paragraph{Moving lanes.}
+Optionally, runs glide to a new place instead of jumping there. A run at $y$ with target $y^*$ and velocity $\dot y$ then follows
+\begin{equation}
+  \ddot y = \omega^2 \Bigl( y^* - y + k_n \sum_{\text{sides}} \pm (\clear - g)_+ \Bigr)
+    - 2 \zeta \omega \sqrt{1 + n k_n}\; \dot y ,
+  \label{eq:motion}
+\end{equation}
+in steps of at most 20 ms, where $g$ is the gap to the nearest node on a side, the sign points away from it, and $n$ is the number of sides that push. With $\zeta = 1$ this is critically damped,
+the fastest motion without overshoot, also when nodes push. The experiments do not use it.
+
+\subsection{Other Forces}
+
+\texttt{d3-force} has a few more forces that can be combined with these. A pull to a line, $\Delta v_x = \alpha k (x_0 - x)$. A pull to a circle,
+$\Delta\vect{v} = \alpha k (R_0 - d)\,\vect{d}/d$, with $\vect{d}$ from its center. And a shift that keeps the mean of all positions at a given
+point, which moves $\vect{x}$ directly and is not scaled by $\alpha$. The layouts in this paper use none of them.

@@ -1,0 +1,15 @@
+\begin{tikzpicture}[font=\footnotesize]
+  \begin{loglogaxis}[width=11.2cm, height=6.4cm, axis lines=left, xlabel={wires}, ylabel={time (ms)},
+      xmin=18, xmax=2000, ymin=0.1, ymax=150000, grid=major, grid style={black!8}, clip=false,
+      xtick={21,51,113,242,466,713,983}, xticklabels={21,51,113,242,466,713,983}, minor tick style={draw=none},
+      ytick={1,10,100,1000,10000,100000}, yticklabels={1,10,100,{1,000},{10,000},{100,000}}, mark size=2pt]
+    \addplot[theirs, thick, mark=square*] coordinates {(21,1.53) (51,7.11) (113,43.16) (242,323.42) (466,2831) (713,14176) (983,53028)};
+    \addplot[ours, thick, mark=*] coordinates {(21,1.37) (51,9.35) (113,43.45) (242,224.66) (466,952) (713,3549) (983,12946)};
+    \addplot[black!55, thick, mark=triangle*] coordinates {(21,3.7) (51,8.9) (113,22.0) (242,54.8) (466,130) (713,212) (983,317)};
+    \addplot[ours, thick, densely dashed, mark=o, mark options={solid}] coordinates {(21,0.19) (51,0.45) (113,1.69) (242,8.23) (466,36) (713,112) (983,271)};
+    \node[right=3pt] at (axis cs:983,53028) {\avoid{}};
+    \node[right=3pt] at (axis cs:983,12946) {our router};
+    \node[right=3pt] at (axis cs:983,620) {forces, 300 ticks};
+    \node[right=3pt] at (axis cs:983,150) {our search alone};
+  \end{loglogaxis}
+\end{tikzpicture}

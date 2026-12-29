@@ -1,0 +1,50 @@
+\pdfoutput=1 % Tells arXiv to use pdfLaTeX. Keep this within the first five lines.
+\documentclass[11pt]{article}
+
+\input{preamble}
+
+\title{Auto-Routing for Force-Directed Dataflow Graphs}
+
+\author{Blake C. Lucas}
+\date{} % Empty: arXiv stamps the submission date on the first page.
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+  A dataflow graph is drawn well when its nodes are easy to follow from inputs to outputs and
+  its wires are easy to tell apart. We describe \lib, which splits this into two parts. A
+  force-directed simulation places the nodes: springs between ports turn every wire to point
+  along the flow, buoyancy lifts sources and sinks sinks, and discs and walls keep room
+  between the nodes. An orthogonal router then draws the wires in that room. It searches a
+  path for each wire, places parallel runs into lanes by solving a small quadratic program
+  exactly, and spreads the lanes with springs of its own. The two parts meet only in the
+  positions of the nodes, so wires are routed when the graph comes to rest and not on every
+  tick. On 100 random graphs of 22 nodes, port springs that turn raise the share of wires that
+  point down from 57\% to 88\%. On the same layouts, \avoid{} leaves 83 pixels per wire
+  where two wires are closer than a lane, and our router 21, at the cost of 9\% more crossings,
+  2\% more length, and, at this size, 1.3 times the time. With about 1,000 wires ours is four times as fast,
+  but it still takes 13 seconds, and both leave many wires on top of each other.
+  \avoid{} also changes fewer routes while nodes move. An appendix derives every force as the
+  code computes it, with its potential where it has one, and the formulas are checked against
+  the implementation.
+\end{abstract}
+
+\input{sections/introduction}
+\input{sections/related-work}
+\input{sections/layout}
+\input{sections/routing}
+\input{sections/combined}
+\input{sections/experiments}
+\FloatBarrier
+\input{sections/conclusion}
+
+\FloatBarrier
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\appendix
+\input{sections/forces}
+\input{sections/constants}
+
+\end{document}

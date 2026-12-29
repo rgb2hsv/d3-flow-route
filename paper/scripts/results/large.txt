@@ -1,0 +1,26 @@
+
+== large: ms by size (6 graphs each; one routing of all wires)
+176 nodes, 466 wires (437 to 519)
+  ours      median 952, by graph: 1467 1174 953 797 770 951
+  libavoid  median 2831, by graph: 5542 3605 2260 2747 2244 2914
+  search    median 36, by graph: 45 35 37 32 39 34
+  forces    median 130, by graph: 125 132 130 124 131 136
+  ours      per wire: covered 170.05, close 638.33, bends 4.55, crossings 21.35, length 746.51; per graph: runs through a node 0.5
+  libavoid  per wire: covered 708.33, close 1165.68, bends 4.83, crossings 14.33, length 710.33; per graph: runs through a node 0.0
+  steps     search 10%, lanes 82%, springs 3%, legs 1%, neighbors 0%; lane passes 12.0
+260 nodes, 713 wires (666 to 769)
+  ours      median 3549, by graph: 5092 5261 3717 3381 3283 3242
+  libavoid  median 14176, by graph: 11611 21826 17170 8212 16742 9081
+  search    median 112, by graph: 124 124 110 113 103 105
+  forces    median 212, by graph: 219 213 214 212 202 208
+  ours      per wire: covered 441.72, close 1173.76, bends 5.41, crossings 33.15, length 903.01; per graph: runs through a node 12.0
+  libavoid  per wire: covered 1406.65, close 2147.55, bends 5.58, crossings 22.16, length 863.13; per graph: runs through a node 0.0
+  steps     search 8%, lanes 87%, springs 2%, legs 0%, neighbors 0%; lane passes 12.0
+360 nodes, 983 wires (942 to 1046)
+  ours      median 12946, by graph: 16484 18411 13507 10234 12385 9985
+  libavoid  median 53028, by graph: 73011 48628 57428 67888 47009 34787
+  search    median 271, by graph: 277 267 269 220 289 274
+  forces    median 317, by graph: 321 314 343 312 371 312
+  ours      per wire: covered 775.04, close 1889.35, bends 5.84, crossings 44.83, length 1042.87; per graph: runs through a node 30.3
+  libavoid  per wire: covered 2031.16, close 3291.38, bends 6.24, crossings 30.59, length 998.97; per graph: runs through a node 0.0
+  steps     search 5%, lanes 93%, springs 1%, legs 0%, neighbors 0%; lane passes 12.0

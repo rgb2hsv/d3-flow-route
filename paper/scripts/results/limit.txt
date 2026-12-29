@@ -1,0 +1,13 @@
+
+== limit: the search alone, by its limit on runs (6 graphs each)
+                                        limit    wires  through       ms
+24 nodes                                  192      293        0        1
+24 nodes                                20000      293        0        2
+96 nodes                                  192     1445        0        9
+96 nodes                                20000     1445        0        9
+176 nodes                                 192     2794        1       36
+176 nodes                               20000     2794        0       36
+260 nodes                                 192     4278       48      111
+260 nodes                               20000     4278        0      114
+360 nodes                                 192     5896      109      255
+360 nodes                               20000     5896        0      267

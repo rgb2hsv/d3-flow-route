@@ -1,0 +1,14 @@
+{
+  "name": "d3-flow-route-paper",
+  "private": true,
+  "type": "module",
+  "description": "Experiments and figures of the paper; libavoid-js is the router it compares with.",
+  "scripts": {
+    "check": "node check-forces.mjs",
+    "measure": "node measure.mjs",
+    "figures": "node figures.mjs"
+  },
+  "dependencies": {
+    "libavoid-js": "0.5.0"
+  }
+}
