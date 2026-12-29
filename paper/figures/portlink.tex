@@ -1,0 +1,19 @@
+\begin{tikzpicture}[x=1pt, y=-1pt, font=\footnotesize, >={Stealth[length=5pt]}]
+  \filldraw[source, draw=black!55, rounded corners=4pt] (0,0) rectangle (76,34);
+  \filldraw[sink, draw=black!55, rounded corners=4pt] (190,44) rectangle (266,78);
+  \node[left] at (-3,17) {source node};
+  \node[right] at (269,61) {target node};
+  \draw[black!60, thick] (38,34) -- (38,47);
+  \draw[black!60, thick] (228,44) -- (228,31);
+  \coordinate (s) at (38,47);
+  \coordinate (t) at (228,31);
+  \draw[black!60, dashed] (s) -- (t) node[pos=0.5, above=1pt, black] {$\vect{r} = \ell\,\vect{e}$};
+  \fill (s) circle[radius=1.8pt] node[left=2pt] {$\vect{p}_s$};
+  \fill (t) circle[radius=1.8pt] node[above=2pt] {$\vect{p}_t$};
+  % e = (0.9965, -0.0839) on the page; across, toward the flow: (0.0839, 0.9965)
+  \draw[->, very thick, ours] (t) -- ++(-46,3.9);
+  \draw[->, very thick, theirs] (t) -- ++(5,59) node[below=1pt, black] {turning};
+  \draw[->, very thick, ours] (s) -- ++(46,-3.9) node[pos=0.55, below=2pt, black] {spring};
+  \draw[->, very thick, theirs] (s) -- ++(-5,-59) node[above=1pt, black] {turning};
+  \draw[->, thick] (350,16) -- ++(0,46) node[midway, right=2pt] {$\vect{u}$, the flow};
+\end{tikzpicture}

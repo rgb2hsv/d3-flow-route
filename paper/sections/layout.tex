@@ -1,0 +1,96 @@
+\section{Placing the Nodes}
+\label{sec:layout}
+
+\subsection{Nodes, Ports, and Wires}
+
+A node is a rectangle of width $w$ and height $h$ centered at $\vect{x}$. Its input ports are
+spaced evenly along the top and its output ports along the bottom, each at the end of a short
+stub of length $\lambda$. With $y$ pointing down, output port $j$ of $n$ is at
+\begin{equation}
+  \vect{p} = \vect{x} + \left( \Bigl(\tfrac{j + 1/2}{n} - \tfrac12\Bigr) w,\; \tfrac{h}{2} + \lambda \right),
+  \qquad j = 0, \dots, n - 1 ,
+  \label{eq:port}
+\end{equation}
+and input ports are the same with the sign of the second part turned around. A wire joins an
+output port of one node to an input port of another. Several wires may use one port. The flow
+direction $\vect{u}$ is down. For a graph that reads from left to right, a node can set it to the
+right instead, and its ports move to its sides. Everything below holds for both.
+
+\subsection{The Simulation}
+
+Every node has a velocity $\vect{v}$. In each tick, every force in turn adds to the velocities,
+and then
+\begin{equation}
+  \vect{v} \leftarrow \keep\,\vect{v}, \qquad \vect{x} \leftarrow \vect{x} + \vect{v},
+  \qquad \keep = 0.6 .
+  \label{eq:step}
+\end{equation}
+Most forces are scaled by a temperature $\alpha$ that falls from 1 to 0.001 in 300 ticks. The layout is then
+at rest. A node that a person drags or pins is held where it is, and the others move around it.
+
+\subsection{The Forces}
+
+\Cref{tab:forces} lists the forces. The first two come with \texttt{d3-force}. The others were
+added for port graphs. \Cref{sec:forces} derives each one.
+
+\begin{table}[t]
+  \centering
+  \caption{The forces, in the order in which they run, and what each does for the wires.}
+  \label{tab:forces}
+  \begin{tabular}{lll}
+    \toprule
+    Force & What it does to nodes & What the wires get \\
+    \midrule
+    Charge & pushes all nodes apart & space over the whole graph \\
+    Collision & keeps a disc around each node free & a channel between any two nodes \\
+    Port link, spring & holds linked ports at a distance & short wires \\
+    Port link, turning & turns links along the flow & few bends, no way back up \\
+    Buoyancy & lifts sources, sinks sinks & an order from top to bottom \\
+    Box & keeps nodes off the walls & a channel along the walls \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Port link.}
+Let $\vect{r}$ point from the output port of a wire to its input port, with length $\ell$ and
+direction $\vect{e} = \vect{r}/\ell$. The target node is moved relative to the source by
+\begin{equation}
+  \Delta\vect{v} = \alpha \Bigl( \underbrace{-k\,(\ell - D)\,\vect{e}}_{\text{spring}}
+    + \underbrace{k_\theta\,\ell\,\bigl(\vect{u} - (\vect{u}\cdot\vect{e})\,\vect{e}\bigr)}_{\text{turning}} \Bigr),
+  \label{eq:portlink}
+\end{equation}
+where $D$ is the length the wire would like to have. The spring acts along the link and the
+turning term across it (\cref{fig:portlink}). The spring acts at the ports and not at the
+centers. This matters for wide nodes, whose outer ports can be far from the center. The factor
+$\ell$ makes long and short links turn at the same rate.
+
+\begin{figure}[t]
+  \centering
+  \input{figures/portlink}
+  \caption{The port link force on a wire that points sideways. The spring pulls the two ports
+    toward their rest length $D$. The turning term is the part of the flow direction
+    $\vect{u}$ that lies across the link, so it turns the wire without stretching it, and it
+    vanishes once the wire points along the flow.}
+  \label{fig:portlink}
+\end{figure}
+
+\paragraph{Buoyancy.}
+A constant pull lifts every source and pulls every sink down, and leaves the rest alone. A graph
+often has more sources than sinks or the reverse, and equal pulls would then make the whole graph
+drift against a wall. The pulls are therefore balanced: with $F$ sources and $S$ sinks, each
+source is lifted by $(F + S)/2F$ and each sink pulled by $(F + S)/2S$. The two sides cancel, and
+the average size of a pull stays 1.
+
+\paragraph{Collision.}
+Each node carries a disc of radius
+\begin{equation}
+  R = \tfrac12 \sqrt{w^2 + h^2} + c ,
+  \label{eq:disc}
+\end{equation}
+the disc around its rectangle plus some room $c$. Overlapping discs are pushed apart. The room
+$c$ is what sets the width of the channels (\cref{sec:room}).
+
+\paragraph{Box.}
+Walls push nodes away with the inverse cube of the distance. In addition, the force corrects
+positions and velocities so that no node, with its stubs and a margin around it, can leave the box.
+It has to run last, since it corrects what the other forces have left.

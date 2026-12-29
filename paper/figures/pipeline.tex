@@ -1,0 +1,22 @@
+\begin{tikzpicture}[font=\footnotesize, >={Stealth[length=5pt]},
+    box/.style={draw=black!55, rounded corners=2pt, align=center, minimum height=9mm, inner sep=4pt},
+    force/.style={box, fill=source, text width=48mm}, route/.style={box, fill=ours!14, text width=48mm}]
+  \node[force] (add) {forces add to the velocities\\charge, collision, links, buoyancy, box};
+  \node[force, below=5mm of add] (move) {nodes move, $\alpha$ falls};
+  \draw[->] (add) -- (move);
+  \draw[->] (move.west) -- ++(-5mm,0) |- node[pos=0.25, left] {tick} (add.west);
+  \node[route, right=28mm of add.north east, anchor=north west] (search) {search a path for each wire};
+  \node[route, below=4mm of search] (lanes) {order and place the lanes};
+  \node[route, below=4mm of lanes] (crowd) {crowded? split legs, search again};
+  \node[route, below=4mm of crowd] (spread) {spread the lanes with springs};
+  \draw[->] (search) -- (lanes);
+  \draw[->] (lanes) -- (crowd);
+  \draw[->] (crowd) -- (spread);
+  \draw[->] ([yshift=1mm]crowd.east) -- ++(5mm,0) |- node[pos=0.25, right, align=left] {trials} (lanes.east);
+  \draw[->, thick] (move.east) -- ++(11mm,0) |- node[pos=0.25, right, align=left] {at rest:\\positions} (search.west);
+  \node[box, below=13mm of move, text width=48mm] (memory) {memory: bends, places, order};
+  \draw[->, densely dashed] (spread.west) -- ++(-9mm,0) |- ([yshift=-1.5mm]memory.east);
+  \draw[->, densely dashed] ([yshift=1.5mm]memory.east) -- ++(15.5mm,0) |- (lanes.west);
+  \node[above=1.5mm of add, font=\footnotesize\bfseries] {Layout, on every tick};
+  \node[above=1.5mm of search.north, anchor=south, font=\footnotesize\bfseries] {Routing, on a change};
+\end{tikzpicture}

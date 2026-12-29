@@ -1,0 +1,8 @@
+
+== motion: a node dragged 200 px in 1 s, then 2 s to settle, 60 ticks a second, routed on every tick (30 graphs)
+                                     force ms route ms      p95    turns    jumps
+ours, from scratch                      0.048     7.22    17.65     51.0    147.4
+ours, with memory                       0.050     7.27    16.83     40.7     55.0
+libavoid, from scratch                  0.040     5.64    12.48     10.0     96.4
+libavoid, incremental                   0.041     5.57    12.35     10.0     85.4
+turns, jumps: per 1000 wires and ticks

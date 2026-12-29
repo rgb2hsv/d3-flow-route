@@ -1,0 +1,17 @@
+
+== layout: which forces make a routable layout (100 graphs, start: random)
+                                       down %  order %   length    bends    cross     cuts close px
+center springs                           39.7     49.2      396     3.62     3.17     0.00     31.3
+port springs                             57.1     69.0      334     3.29     2.86     0.00     23.1
+port springs, buoyancy                   60.2     74.8      330     3.23     2.79     0.00     22.0
+port springs, turning                    87.7     90.6      318     2.91     3.16     0.00     19.0
+port springs, turning, buoyancy          89.4     92.6      319     2.89     3.23     0.00     23.1
+
+== layout: which forces make a routable layout (100 graphs, start: layers)
+                                       down %  order %   length    bends    cross     cuts close px
+center springs                           51.4     77.6      366     3.34     2.82     0.00     24.9
+port springs                             65.0     88.2      322     3.09     2.74     0.00     20.2
+port springs, buoyancy                   66.7     90.8      320     3.05     2.79     0.00     22.0
+port springs, turning                    90.0     95.4      316     2.82     3.24     0.00     20.3
+port springs, turning, buoyancy          91.1     96.5      316     2.85     3.22     0.00     21.2
+22 nodes, 35 to 66 wires, mean 47.6; from a node's box to the nearest other: min 34.3, 5% 36.1, median 48.7

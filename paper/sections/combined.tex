@@ -1,0 +1,75 @@
+\section{Combining the Two}
+\label{sec:combined}
+
+The forces and the router share no variables. The router reads the positions, and nothing flows back.
+This keeps both simple, but it works only if the forces leave a layout that can be routed well.
+
+\subsection{Room for the Lanes}
+\label{sec:room}
+
+The room $c$ in \cref{eq:disc} becomes the width of a channel. A node with its port stubs fits in
+a disc of radius $\tfrac12\sqrt{w^2 + h^2} + \lambda$. So if the discs of two nodes do not
+overlap, the gap between what the router sees as obstacles is at least
+\begin{equation}
+  G \ge 2\,(c - \lambda) .
+  \label{eq:gap}
+\end{equation}
+A channel of width $G$ holds $1 + \lfloor (G - 2)/\lane \rfloor$ lanes at full spacing, with one
+pixel left at each side. With $c = 24$ and $\lambda = 13$, the gap is at least 22 pixels and holds
+three lanes. Collision is a soft force, so \cref{eq:gap} is a target and not a promise. In 100
+graphs, the smallest gap between any node and its nearest neighbor was 34 pixels, and the median
+was 49.
+
+The same holds at the walls. The box keeps every node a margin of $2\clear$ away from them, which
+leaves a way around the outside of the graph for wires that need it. Unlike collision, this holds
+exactly and at every tick (\cref{sec:box}).
+
+\subsection{Wires that Point Along the Flow}
+
+A wire whose input port is well below its output port needs at most two bends if nothing is in the way. If the
+input port is above, the wire has to go around one of the nodes and needs at least four. The
+turning term of \cref{eq:portlink} is there to avoid this case. \Cref{sec:which-forces} shows that
+it does most of the work.
+
+\subsection{When to Route}
+
+One tick of the forces takes about 0.05 ms for 22 nodes, and routing all wires about 7 ms. Both would fit
+into a frame at this size. Still, the wires are routed only when a layout comes to rest or a
+person lets go of a node (\cref{alg:loop}). There are two reasons. Time grows faster for routing than for
+the forces (\cref{sec:time}). And a route is a choice between ways around obstacles. As nodes
+move, the best choice changes, and wires jump from one way to another. While nodes move, a plain elbow stands in for each wire
+whose ports have moved.
+
+\begin{algorithm}[t]
+  \caption{Layout and routing of a graph that is being edited}
+  \label{alg:loop}
+  \begin{algorithmic}[1]
+    \State run the forces until $\alpha < 0.001$ \Comment{the first layout, not shown}
+    \State \Call{Route}{all wires}
+    \Loop
+      \State wait for a change: a node dragged, added, or removed, or a wire edited
+      \While{a node is held}
+        \State keep $\alpha$ near 0.3 and run the forces, with plain elbows for wires that moved
+      \EndWhile
+      \State \Call{Route}{all wires}, reusing what is remembered
+      \State let the forces settle for a few seconds, then \Call{Route}{all wires} again
+    \EndLoop
+  \end{algorithmic}
+\end{algorithm}
+
+\subsection{What the Router Remembers}
+\label{sec:memory}
+
+After a small change, a person expects a small difference~\citep{misue1995layout}. The router
+helps with this in three ways.
+\begin{itemize}
+  \item A wire keeps its \emph{bends}. Its old route is moved to where its ports now are, and is
+    searched again only if it no longer fits. A route with more than two bends is
+    checked against a fresh search about once a second, and replaced if that saves more than
+    $2\clear$, so that detours do not outlive their reason.
+  \item A run keeps its \emph{place}, as its wish in \cref{eq:qp}, and two runs keep their
+    order.
+  \item Wires \emph{far from the change} are not touched. Those near it are placed again, and those next to
+    them take part as runs that cannot move.
+\end{itemize}
+\Cref{sec:change} measures how well this works.

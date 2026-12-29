@@ -1,0 +1,11 @@
+
+== router: what each stage adds, and libavoid (100 graphs, the same layouts; per wire but for cuts, off, ms)
+                                       on top close px    bends   length    cross     cuts      off       ms      p95
+search only                             75.85   113.08     2.69      312     2.22     0.00     0.00     0.30     0.46
+                                      graphs with runs closer than a lane: 100, on top: 100; of that length, on a port's leg: 3%
+search, lanes                            1.26    14.33     2.85      316     3.21     0.00     0.00     6.64    14.04
+                                      graphs with runs closer than a lane: 99, on top: 48; of that length, on a port's leg: 36%
+search, lanes, springs                   1.07    21.22     2.85      316     3.22     0.00     0.00     7.10    16.69
+                                      graphs with runs closer than a lane: 99, on top: 44; of that length, on a port's leg: 46%
+libavoid                                13.34    82.89     2.87      309     2.96     0.00     0.00     5.62    10.45
+                                      graphs with runs closer than a lane: 100, on top: 77; of that length, on a port's leg: 24%

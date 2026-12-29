@@ -1,0 +1,23 @@
+
+== sweep: libavoid's settings (100 graphs, the same layouts; per wire but for cuts, off, ms)
+                                       on top close px    bends   length    cross     cuts      off       ms      p95
+libavoid, bend 10                       12.51    82.04     2.87      309     2.97     0.00     0.00     5.66    10.31
+                                      graphs with runs closer than a lane: 100, on top: 78; of that length, on a port's leg: 25%
+libavoid, bend 20                       13.34    82.89     2.87      309     2.96     0.00     0.00     5.67    10.49
+                                      graphs with runs closer than a lane: 100, on top: 77; of that length, on a port's leg: 24%
+libavoid, bend 50                       13.18    82.86     2.85      309     2.96     0.00     0.00     5.75    11.03
+                                      graphs with runs closer than a lane: 100, on top: 78; of that length, on a port's leg: 24%
+libavoid, bend 100                      14.24    82.48     2.82      311     2.93     0.00     0.00     5.63    10.73
+                                      graphs with runs closer than a lane: 100, on top: 78; of that length, on a port's leg: 18%
+libavoid, nudge 4                        9.49   109.69     2.87      308     3.00     0.00     0.00     5.46     9.90
+                                      graphs with runs closer than a lane: 100, on top: 65; of that length, on a port's leg: 25%
+libavoid, nudge 20                      25.28    89.16     2.87      309     2.84     0.00     0.00     5.80    10.88
+                                      graphs with runs closer than a lane: 100, on top: 77; of that length, on a port's leg: 9%
+libavoid, crossing 20                   17.44    75.91     2.98      311     2.27     0.00     0.00   109.01   291.64
+                                      graphs with runs closer than a lane: 100, on top: 85; of that length, on a port's leg: 33%
+libavoid, crossing 100                  12.79    78.89     3.37      344     1.51     0.00     0.00   282.89   782.27
+                                      graphs with runs closer than a lane: 100, on top: 82; of that length, on a port's leg: 29%
+libavoid, shared trunks                 59.98    96.15     2.87      311     2.53     0.00     0.00     8.03    17.86
+                                      graphs with runs closer than a lane: 100, on top: 100; of that length, on a port's leg: 5%
+libavoid, nudges port legs               8.42    70.91     2.86      302     2.97     0.00    42.61     6.09    12.46
+                                      graphs with runs closer than a lane: 100, on top: 69; of that length, on a port's leg: 4%

@@ -1,0 +1,206 @@
+\section{Routing the Wires}
+\label{sec:routing}
+
+The router gets the nodes as rectangles that include the port stubs, the walls of the box, and
+for each wire its two ports and the direction in which it leaves. It has two lengths to work
+with: the clearance $\clear$ to keep from nodes, and the spacing $\lane$ to keep between wires. Both
+are 10 pixels here. It works in the steps of \cref{fig:pipeline}.
+
+\begin{figure}[t]
+  \centering
+  \input{figures/pipeline}
+  \caption{How the parts fit together. The forces run on every tick. The router runs when the
+    layout is at rest or a person lets go of a node, and reads only where the nodes are. What it
+    remembers goes into its next run, never into the forces.}
+  \label{fig:pipeline}
+\end{figure}
+
+\subsection{Searching a Path}
+\label{sec:search}
+
+Each wire is searched on its own, in the manner of A*~\citep{hart1968formal}. The search does not
+use a grid. Its unit is a \emph{run}, a straight piece that goes as far as is useful
+(\cref{fig:search}):
+\begin{itemize}
+  \item toward the target, until it is level with it; or,
+  \item if the target lies behind, just past the obstacle that stopped the run before; but
+  \item never farther than $\clear$ before the first obstacle in the way.
+\end{itemize}
+Where a run ends, two new ones start, one to each side. The next run to extend is the one with
+the lowest
+\begin{equation}
+  f = \underbrace{L}_{\text{length so far}}
+    + \underbrace{\lvert \Delta x \rvert + \lvert \Delta y \rvert}_{\text{distance left}}
+    + \underbrace{2 \clear\, n}_{\text{bends}} ,
+  \label{eq:priority}
+\end{equation}
+so a bend is worth a detour of $2\clear$, that is, 20 pixels. A run that ends where an earlier one
+ended, in the same direction, is kept only if it is cheaper.
+
+\begin{figure}[t]
+  \centering
+  \input{figures/drawn/search}
+  \caption{The runs that one search makes (gray) and the path it returns (blue), between two ports
+    with two nodes in the way. Runs stop at the clearance of a node (light) or level with the
+    target.}
+  \label{fig:search}
+\end{figure}
+
+Few runs are needed, because turns happen only where an obstacle or the target asks for one. The price is that the
+search sees only those turns. It is therefore not guaranteed to find the shortest path, or any
+path. It stops after extending 192 runs, and then takes the run that came nearest and joins it to
+the target. With up to 242 wires, this led no wire through a node. In larger graphs it does (\cref{sec:large}).
+
+\subsection{Runs, Limits, and Trunks}
+
+The search looks at one wire at a time, so wires that go the same way end up on the same line. The
+rest of the work is to separate them. It is done for one axis at a time: first the vertical runs,
+which slide sideways, and then the horizontal ones.
+
+A run can slide if the runs before and after it are both at right angles to it. The first and last
+runs, the \emph{legs}, are tied to their ports and cannot. Each run gets two pairs of limits:
+\begin{itemize}
+  \item \emph{hard} limits $[l, u]$, past which it would enter a node or bend a neighboring run
+    backward; and
+  \item \emph{soft} limits inside them, which leave some clearance to nodes and keep stubs long
+    enough to see.
+\end{itemize}
+It also gets a wish $d$ within its soft limits. A run whose neighbors leave on opposite sides would like to be in the
+middle of its channel. One that wraps around a node would like to stay where the search put it. A
+run that was drawn before would like to stay where it was.
+
+Wires from one port may share a line, their \emph{trunk}, up to where they part. Their runs move
+as one. Every run of a trunk must share the same port. Otherwise a wire next to one port at each
+end would chain together wires that have nothing in common.
+
+\subsection{Ordering}
+
+Two runs \emph{conflict} if they share no port, lie alongside each other, and would be closer than
+$\lane$. One of them has to go first. Each pair votes for the order in which fewer of their
+neighboring runs cross the other. If both were there before, they vote for the order they had,
+since swapping lanes is a visible jump. Votes can form a cycle, so they are not used directly.
+Instead, each run counts its votes for less those against, as in the method of
+Copeland~\citep{saari1996copeland}, and the runs are sorted by that count.
+
+Now and then there is no room for this order, for example if two runs both go left of a fixed leg
+that has room for one. A repair step then moves single runs past each other for as long as that
+helps. If it does not help enough, the runs are assigned to lanes greedily, from left to right.
+
+\subsection{Placing Lanes Exactly}
+\label{sec:placing}
+
+With the order settled, where the runs go is a small quadratic program. With $y_i$ the place of
+run $i$ across its direction and $d_i$ its wish,
+\begin{equation}
+  \begin{aligned}
+    \text{minimize}\quad & \sum_i (y_i - d_i)^2
+      + W \sum_i \bigl( (l_i - y_i)_+^2 + (y_i - u_i)_+^2 \bigr) \\
+    \text{subject to}\quad & y_j - y_i \ge \lane \quad \text{for each conflict with $i$ before $j$},
+  \end{aligned}
+  \label{eq:qp}
+\end{equation}
+where $(x)_+ = \max(x, 0)$ and $W = 10^6$. The limits are heavy weights rather than constraints,
+so that the program has an answer when a channel is too narrow. The spacing then wins, and each run is
+moved back to its hard limits afterward.
+
+The program is solved with the method of \citet{dwyer2006overlap}. Runs whose constraints are
+tight form blocks that move as one, each at the mean of what its members wish for. Blocks are joined where a
+constraint is violated, and split where a constraint only holds back parts that would rather
+move apart, which shows as a negative multiplier. When neither is left to do, the placement is
+optimal. A run that cannot move, such as a leg, is not a variable but a limit on its neighbors.
+This breaks the program into small independent parts.
+
+Moving runs apart can bring them close to others. So conflicts are looked for again and the lanes placed again,
+up to eight times. The set of conflicts only grows, so this comes to an end.
+
+\subsection{Where It Is Still Crowded}
+\label{sec:crowded}
+
+Two more steps deal with what sliding cannot fix. Both are trials, and the least crowded layout
+is kept. For this, let the \emph{crowding} of a layout be
+\begin{equation}
+  C = \sum_{\text{pairs}} a\,(\lane - g)_+ + \tfrac14 \lane^2\, n_{\text{bends}} ,
+  \label{eq:crowding}
+\end{equation}
+where two parallel runs of wires that share no port lie alongside each other over a length $a$
+at a gap $g$.
+
+\paragraph{Split legs.}
+A long leg can run right beside another wire, and it cannot slide. It can be cut a distance
+$\clear$ from the port, so that the rest of it slides like any other run, at the cost of two bends.
+The router tries this for all crowded legs, and then for only those whose wires came out better.
+
+\paragraph{Search again.}
+If runs are still closer than $\lane$, the channel may be too small for all the wires that were sent
+through it. Each wire at such a spot is searched once more, with every pixel along
+the spot costing twice as much. It may then take a longer way through a wider channel.
+
+\subsection{Spreading Lanes with Springs}
+\label{sec:spreading}
+
+The program of \cref{eq:qp} puts runs exactly $\lane$ apart, even where there is plenty of room.
+Where there is too little, moving runs back to their limits piles up those at the edges, while
+those in the middle keep their full distance (\cref{fig:channel}, left of each pair). The last step evens out both, with
+springs. It is a force layout in one dimension.
+
+A line sweeps along the runs and keeps the ones it crosses in order. When two runs become
+neighbors, with nothing between them, a spring joins them. It would like a gap of
+$\spread = 2\lane$. The edges of nodes take part, too, but only push. The springs settle where
+\begin{equation}
+  E = \sum_i (y_i - d_i)^2 + \sum_{(i,j)} k_{ij}\,(y_j - y_i - \spread)^2
+  \label{eq:spread}
+\end{equation}
+is lowest. Here $d_i$ is where the program put the run. The strength $k_{ij}$ grows with the
+length over which two runs face each other and fades out for those that started more than
+$\spread$ apart (\cref{sec:lane-springs}). Runs are visited in turn, and each goes to the balance of its springs,
+within its limits, until nothing moves by more than 0.01 pixels. No run passes a neighbor or bends another run
+backward.
+
+\begin{figure}[t]
+  \centering
+  \begin{subfigure}{0.49\linewidth}
+    \centering
+    \resizebox{0.485\linewidth}{!}{\input{figures/drawn/channel-wide-placed}}\hfill
+    \resizebox{0.485\linewidth}{!}{\input{figures/drawn/channel-wide-spread}}
+    \caption{100 pixels, four wires}
+  \end{subfigure}\hfill
+  \begin{subfigure}{0.49\linewidth}
+    \centering
+    \resizebox{0.485\linewidth}{!}{\input{figures/drawn/channel-narrow-placed}}\hfill
+    \resizebox{0.485\linewidth}{!}{\input{figures/drawn/channel-narrow-spread}}
+    \caption{50 pixels, seven wires}
+  \end{subfigure}
+  \caption{Lanes between two nodes, each as placed by \cref{eq:qp} (left) and then spread by springs
+    (right). (a)~With room, the gaps grow from 10 to between 19.3 and 19.5 pixels. (b)~Seven lanes would
+    need 60 pixels between the outer two. As placed, their gaps are 4, 10, 10, 10, 10, and 4. The springs make
+    them 7.8 to 8.1.}
+  \label{fig:channel}
+\end{figure}
+
+\Cref{fig:spot} shows a crowded spot after each stage.
+
+\begin{figure}[t]
+  \centering
+  \begin{subfigure}{0.49\linewidth}
+    \centering\input{figures/drawn/spot-search}
+    \caption{Search only}
+  \end{subfigure}\hfill
+  \begin{subfigure}{0.49\linewidth}
+    \centering\input{figures/drawn/spot-lanes}
+    \caption{Lanes placed}
+  \end{subfigure}\\[6pt]
+  \begin{subfigure}{0.49\linewidth}
+    \centering\input{figures/drawn/spot-springs}
+    \caption{Lanes spread (the final result)}
+  \end{subfigure}\hfill
+  \begin{subfigure}{0.49\linewidth}
+    \centering\input{figures/drawn/spot-libavoid}
+    \caption{\avoid{}, for comparison}
+  \end{subfigure}
+  \caption{The most crowded part of \cref{fig:teaser} after the search. Added up over pairs of wires that
+    share no port, 1,673 pixels are closer than a lane. Placing the lanes leaves 1 pixel, and
+    spreading them none. \avoid{} leaves 30. The arrows show how far apart two wires are at the same places (1 to 3)
+    in each drawing. With \avoid{}, the two wires at 2 go separate ways, and 4 is the longest stretch
+    that stays closer than a lane.}
+  \label{fig:spot}
+\end{figure}

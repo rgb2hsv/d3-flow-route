@@ -1,0 +1,19 @@
+\begin{tikzpicture}[font=\footnotesize]
+  % Between the centers of two nodes straight above each other, r apart: wire length r - 60, discs 2 * 65.63 = 131.3.
+  \begin{axis}[width=9.2cm, height=5.8cm, axis x line=middle, axis y line=left, xlabel={distance of centers (pixels)}, ylabel={pixels per tick},
+      xlabel style={at={(axis description cs:0.5,-0.04)}, anchor=north}, xmin=60, xmax=330, ymin=-110, ymax=80, samples=150, clip=false,
+      xtick={100,200,300}, ytick={-100,-50,0,50}, grid=major, grid style={black!8}]
+    \addplot[black!55, thick, domain=60:300] {2400/x};
+    \addplot[theirs, thick, densely dashed, domain=62:131.3] {131.3-x};
+    \addplot[ours, thick, domain=70:245] {140-x};
+    \node[right, align=left] at (axis cs:300,15) {charge};
+    \node[right] at (axis cs:62,-40) {collision (dashed)};
+    \node[right] at (axis cs:218,-72) {spring};
+    \draw[black!60, densely dotted] (axis cs:155.4,0) -- (axis cs:155.4,42) node[above, black] {rest: 155};
+  \end{axis}
+  \begin{axis}[at={(10.1cm,0)}, width=5.8cm, height=5.8cm, axis lines=left, xlabel={distance to the wall (pixels)},
+      xlabel style={at={(axis description cs:0.5,-0.13)}, anchor=north}, xmin=0, xmax=60, ymin=0, ymax=1.2, samples=120, ytick={0,0.5,1}, grid=major, grid style={black!8}]
+    \addplot[ours, thick, domain=0:60] {1000/max(x,10)^3};
+    \node[right] at (axis cs:12,0.8) {wall};
+  \end{axis}
+\end{tikzpicture}

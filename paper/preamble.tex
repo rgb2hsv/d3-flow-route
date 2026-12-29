@@ -1,0 +1,57 @@
+% Page and type
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[letterpaper,margin=1in]{geometry}
+\usepackage{microtype}
+\usepackage{authblk}
+
+% Math
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{bm}
+
+% Figures and tables
+\usepackage{graphicx}
+\usepackage{placeins} % \FloatBarrier: figures and tables before it stay before it.
+\graphicspath{{figures/}}
+\usepackage{subcaption}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+
+% Citations: \citet{key} gives "Author et al. [1]", \citep{key} gives "[1]".
+\usepackage[numbers,sort&compress]{natbib}
+
+% Links. Load hyperref late, and cleveref after it.
+\usepackage{xcolor}
+\usepackage[colorlinks,allcolors=blue!50!black]{hyperref}
+\usepackage[capitalize,noabbrev]{cleveref}
+
+% Notation: define each symbol once here, so renaming it is a one-line change.
+\newcommand{\vect}[1]{\bm{#1}}
+\newcommand{\clear}{b}            % border spacing
+\newcommand{\lane}{s}             % lane spacing
+\newcommand{\spread}{\rho}        % where lane springs rest
+\newcommand{\keep}{\gamma}        % share of the velocity kept each tick
+\newcommand{\lib}{\texttt{d3-flow-route}}
+\newcommand{\avoid}{\texttt{libavoid}}
+\DeclareMathOperator{\clamp}{clamp}
+
+% Colors: the two routers in plots, the kinds of nodes, and wires (only to tell neighbors apart).
+\definecolor{ours}{HTML}{1F77B4}
+\definecolor{theirs}{HTML}{D9730D}
+\definecolor{source}{HTML}{CFE8D5}
+\definecolor{inner}{HTML}{E9EBEE}
+\definecolor{sink}{HTML}{F6DCC3}
+\definecolor{wirea}{HTML}{1F77B4}
+\definecolor{wireb}{HTML}{D9730D}
+\definecolor{wirec}{HTML}{2E8B57}
+\definecolor{wired}{HTML}{8E5BB5}
+\definecolor{wiree}{HTML}{B03A48}
+\definecolor{wiref}{HTML}{4A5560}
+
+% Drafting notes: \todo{...} prints in red. `make arxiv` stops if any are left.
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}

@@ -1,0 +1,7 @@
+
+== change: 5 nodes in turn moved by 40 px, wires routed after each (100 graphs); other = wires not at the node
+                                           ms      p95  moved %   lane %  turns %
+ours, from scratch                       7.50    16.02     43.9     25.0     5.36
+ours, with memory                        6.43    13.96     52.1     20.7     6.61
+libavoid, from scratch                   5.61    10.42     26.0     10.7     2.06
+libavoid, incremental                    5.37    10.15     26.1     10.7     2.06

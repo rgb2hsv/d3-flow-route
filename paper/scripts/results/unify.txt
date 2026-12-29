@@ -1,0 +1,5 @@
+
+== unify: libavoid with its unifying step: 91 of 100 graphs done within 10 s; ms median 1271, quarter over 3467
+                                       on top close px    bends   length    cross
+with, on those graphs                   11.95    80.41     2.86      307     2.77
+without, on the same                    13.32    78.77     2.86      307     2.82
