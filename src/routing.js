@@ -117,6 +117,13 @@ export function segmentIntersectsBox(a, b, box) {
   return false;
 }
 
+// Whether the segment from a to b is clearly apart from the box (by its bounds, with some slack): a quick
+// test before segmentIntersectsBox(), which settles the rest.
+function apart(a, b, box) {
+  return (a[0] < b[0] ? b[0] : a[0]) < box.x - 0.01 || (a[0] < b[0] ? a[0] : b[0]) > box.x + box.width + 0.01 ||
+      (a[1] < b[1] ? b[1] : a[1]) < box.y - 0.01 || (a[1] < b[1] ? a[1] : b[1]) > box.y + box.height + 0.01;
+}
+
 // One axis-aligned run of the search, from start toward a target, stopped by the first obstacle in
 // its way; its parent is the run it turned from. `costly` (optional) lists regions where running along
 // `axis` costs `weight` times the length inside on top of the length itself: crowded channels.
@@ -156,18 +163,17 @@ SearchRun.prototype = {
     return points;
   },
   updatePathLength: function() {
-    this.pathLength = distance(this.start, this.end) + this.congestion() + (this.parent != null ? this.parent.updatePathLength() : 0);
+    this.pathLength = distance(this.start, this.end) + this.congestion() + (this.parent != null ? this.parent.pathLength : 0);
     return this.pathLength;
   },
   // The extra cost of this run in the costly regions it runs along.
   congestion: function() {
-    var costly = this.costly;
-    if (!costly) return 0;
+    if (!this.costly) return 0;
     var s = this.start, e = this.end, axis = Math.abs(s[1] - e[1]) < EPSILON ? 0 : 1, extra = 0;
+    var costly = this.costly.across(axis, s[1 - axis]), a0 = Math.min(s[axis], e[axis]), a1 = Math.max(s[axis], e[axis]);
     for (var i = 0; i < costly.length; ++i) {
       var r = costly[i];
-      if (r.axis !== axis || s[1 - axis] < r.lo || s[1 - axis] > r.hi) continue;
-      var inside = Math.min(Math.max(s[axis], e[axis]), r.a1) - Math.max(Math.min(s[axis], e[axis]), r.a0);
+      var inside = (a1 < r.a1 ? a1 : r.a1) - (a0 > r.a0 ? a0 : r.a0);
       if (inside > 0) extra += r.weight * inside;
     }
     return extra;
@@ -216,6 +222,7 @@ SearchRun.prototype = {
     e = [e[0], e[1]];
     for (var i = 0, n = this.obstacles.length; i < n; ++i) {
       var o = this.obstacles[i];
+      if (apart(s, e, o)) continue;
       if (segmentIntersectsBox(s, e, o)) {
         switch (this.direction) {
           case "south": e = [s[0], o.y - b]; break;
@@ -238,6 +245,22 @@ SearchRun.prototype = {
     this.end = e;
     this.updatePathLength();
   }
+};
+
+// The costly regions of a search, by the line a run lies on. Runs keep to few lines (a clearance off the
+// nodes' edges, and the ports'), so the regions across each are found once for all the searches.
+function CostlyRegions(regions) {
+  this.regions = regions;
+  this.lines = [new Map(), new Map()];
+}
+
+CostlyRegions.prototype.across = function(axis, pos) {
+  var found = this.lines[axis].get(pos);
+  if (!found) {
+    found = this.regions.filter(function(r) { return r.axis === axis && !(pos < r.lo || pos > r.hi); });
+    this.lines[axis].set(pos, found);
+  }
+  return found;
 };
 
 // Whether run a leaves the queue before run b.
@@ -522,6 +545,7 @@ function Router() {
   this.laneItems = [[], []];
   this.lanePairs = [[], []];
   this.neighborsBuiltFor = [-1, -1];
+  this.neighborsStale = [false, false]; // whether a layout left them to be built when needed
   this.springs = [];
   this.routeKey = null;
   this.layoutAll = false; // the next route() lays out every lane (invalidate())
@@ -751,6 +775,7 @@ Router.prototype = {
   // The orthogonal path from `from` to `to` around the obstacles, leaving `from` toward `direction`.
   evaluate: function(from, to, direction, costly) {
     this.searches++;
+    if (costly && !(costly instanceof CostlyRegions)) costly = new CostlyRegions(costly);
     var borderSpace = this._borderSpace, obstacles = this.obstacleList;
     var origFrom = [from[0], from[1]], origTo = [to[0], to[1]];
     from = [from[0], from[1]];
@@ -932,13 +957,13 @@ Router.prototype = {
     var clearance = -1;
     var blocked = function(a, b, g) {
       for (var j = 0; j < obstacles.length; ++j) {
-        if (segmentIntersectsBox(a, b, grow(obstacles[j], g))) return true;
+        if (!apart(a, b, obstacles[j]) && segmentIntersectsBox(a, b, grow(obstacles[j], g))) return true;
       }
       return false;
     };
     var firstBlocker = function(j) {
       for (var m = 0; m < obstacles.length; ++m) {
-        if (segmentIntersectsBox(out[j], out[j + 1], grow(obstacles[m], clearance))) return obstacles[m];
+        if (!apart(out[j], out[j + 1], obstacles[m]) && segmentIntersectsBox(out[j], out[j + 1], grow(obstacles[m], clearance))) return obstacles[m];
       }
       return null;
     };
@@ -1182,10 +1207,10 @@ Router.prototype = {
     });
     var involved = new Set();
     hot.forEach(function(h) { involved.add(h.c); involved.add(h.o); });
-    var changed = new Map();
+    var changed = new Map(), regions = new CostlyRegions(spots);
     connections.forEach(function(c, i) {
       if (!involved.has(c) || self.userRoutes.has(c) || self.passFixed.has(c) || !c.from || !c.to || !c.direction) return;
-      var path = self.evaluate(c.from, c.to, c.direction, spots);
+      var path = self.evaluate(c.from, c.to, c.direction, regions);
       if (!sameChannels(path, start[i])) changed.set(c, path);
     });
     if (changed.size === 0) return;
@@ -1205,8 +1230,7 @@ Router.prototype = {
     this.laneItems = before.laneItems;
     this.lanePairs = before.lanePairs;
     this.layoutScore = before.score;
-    this.buildNeighbors(0);
-    this.buildNeighbors(1);
+    this.neighborsStale = [true, true];
   },
 
   // Spreads the lanes of the last layout evenly with springs. A sweep along each axis (the runs along x,
@@ -1467,7 +1491,7 @@ Router.prototype = {
     for (var i = 1; i + 2 < path.length; ++i) {
       var a = path[i], b = path[i + 1], near = this.obstaclesAlong(0, Math.min(a[0], b[0]), Math.max(a[0], b[0]));
       for (var q = 0; q < near.length; ++q) {
-        if (segmentIntersectsBox(a, b, grow(obstacles[near[q]], -1))) count++;
+        if (!apart(a, b, obstacles[near[q]]) && segmentIntersectsBox(a, b, grow(obstacles[near[q]], -1))) count++;
       }
     }
     return count;
@@ -1625,8 +1649,7 @@ Router.prototype = {
       this.lanePairs = best.lanePairs;
     }
     this.layoutScore = best.score;
-    this.buildNeighbors(0);
-    this.buildNeighbors(1);
+    this.neighborsStale = [true, true];
   },
 
   // What the bends of `connections` cost against crowding (crowding()): a quarter of a lane spacing
@@ -1772,13 +1795,9 @@ Router.prototype = {
     return found;
   },
 
-  previousPosition: function(connection, axis, a0, a1, index, pos) {
-    var k = this.previousRun(connection, axis, a0, a1, index, pos);
-    return k < 0 ? NaN : this.lastRuns[axis].get(connection)[k].anchor;
-  },
-
   // Fills each lane item's nearRuns and nearNodes (a sweep along: only overlapping pairs).
   buildNeighbors: function(axis) {
+    this.neighborsStale[axis] = false;
     var along = axis, across = 1 - axis, items = this.laneItems[axis], obstacles = this.obstacleList;
     // Across, only what may come within reach of where the item can be (its hard limits).
     var reach = Math.max(this.nodeSpringLength(), this._debugSprings ? 4 * this.laneSpacing() : 0);
@@ -1837,6 +1856,7 @@ Router.prototype = {
       consider("node", side < 0 ? hi : lo, b0, b0 + boxDim(box, along), -1, k);
     }
     var j;
+    if (this.neighborsStale[axis]) this.buildNeighbors(axis);
     if (this.neighborsBuiltFor[axis] === obstacles.length && item.nearRuns) {
       for (j = 0; j < item.nearNodes.length; ++j) node(obstacles[item.nearNodes[j]], item.nearNodes[j]);
       for (j = 0; j < item.nearRuns.length; ++j) {
@@ -2099,8 +2119,8 @@ Router.prototype = {
         // it. But a run that was already placed stays where it was, or as close as it now may.
         r.desired = zShape && !leg ? 0.5 * (lo + hi) : r.pos;
         if (self._stableLanes) {
-          r.previous = self.previousPosition(c, axis, r.a0, r.a1, r.index, r.pos);
           var pk = self.previousRun(c, axis, r.a0, r.a1, r.index, r.pos);
+          r.previous = pk < 0 ? NaN : lastRuns.get(c)[pk].anchor;
           if (pk >= 0) r.previousShown = lastRuns.get(c)[pk].shown;
           // Holding the layout (optimizePeriod()), it stays at the place it was given.
           if (pk >= 0 && self.holdLayout) r.desired = clamp(lastRuns.get(c)[pk].target, lo, hi);
@@ -2147,7 +2167,7 @@ Router.prototype = {
       } else {
         lastRuns.clear();
       }
-      this.buildNeighbors(axis);
+      this.neighborsStale[axis] = true;
       return;
     }
 
@@ -2256,8 +2276,15 @@ Router.prototype = {
     // Stubs that cross `other` when `item` lies on its smaller-across side.
     var crossings = function(item, other) {
       var count = 0;
-      item.stubs.forEach(function(s) { if (s[1] > 0 && s[0] > other.a0 + EPSILON && s[0] < other.a1 - EPSILON) count++; });
-      other.stubs.forEach(function(s) { if (s[1] < 0 && s[0] > item.a0 + EPSILON && s[0] < item.a1 - EPSILON) count++; });
+      var q, s;
+      for (q = 0; q < item.stubs.length; ++q) {
+        s = item.stubs[q];
+        if (s[1] > 0 && s[0] > other.a0 + EPSILON && s[0] < other.a1 - EPSILON) count++;
+      }
+      for (q = 0; q < other.stubs.length; ++q) {
+        s = other.stubs[q];
+        if (s[1] < 0 && s[0] > item.a0 + EPSILON && s[0] < item.a1 - EPSILON) count++;
+      }
       return count;
     };
     // The pairs [first, second] that keep at least a lane spacing apart, second after first.
@@ -2280,13 +2307,13 @@ Router.prototype = {
       return worst;
     };
     // Pairs that must be a lane apart, found as the lanes spread (the set only grows, so this ends).
-    var conflicts = new Map(); // "i,j" -> [i, j]
+    var conflicts = new Uint8Array(candidates.length); // by candidate
     // Orders every group of conflicting items by lanes: interval coloring (first fit by start along)
     // puts runs that do not conflict on a shared lane; lanes go in the order their runs already sit.
     // The fallback for when the crossing-based order needs more lanes than there is room for.
     var byLanes = false;
     var sortedConflicts = function() {
-      return Array.from(conflicts.values()).sort(function(x, y) { return x[0] - y[0] || x[1] - y[1]; });
+      return candidates.filter(function(_, k) { return conflicts[k]; }); // in (i, j) order, as they are
     };
     var orientByLanes = function() {
       var group = iota(ni), pairs = sortedConflicts(), laneKey = new Array(ni).fill(0), members = new Map();
@@ -2369,13 +2396,12 @@ Router.prototype = {
     };
     for (var outer = 0; outer < 8; ++outer) {
       var added = false;
-      candidates.forEach(function(c) {
-        var key = c[0] + "," + c[1];
-        if (Math.abs(items[c[0]].y - items[c[1]].y) < spacing - 1e-2 && !conflicts.has(key)) {
-          conflicts.set(key, c);
+      for (k = 0; k < candidates.length; ++k) {
+        if (!conflicts[k] && Math.abs(items[candidates[k][0]].y - items[candidates[k][1]].y) < spacing - 1e-2) {
+          conflicts[k] = 1;
           added = true;
         }
-      });
+      }
       if (!added) break;
       // Order each group of conflicting items: one goes before (smaller across than) another when that
       // crosses fewer stubs; a Copeland count over those pairwise votes keeps it consistent. Two runs
@@ -2498,7 +2524,7 @@ Router.prototype = {
       lastRuns.forEach(function(list, c) { if (!self.passMovable.has(c) && !remembered.has(c)) remembered.set(c, list); });
     }
     this.lastRuns[axis] = remembered;
-    this.buildNeighbors(axis);
+    this.neighborsStale[axis] = true;
   }
 };
 
@@ -2546,8 +2572,10 @@ function vpsc(desired, weight, cons, order, warm) {
       var best = -1, most = 1e-9;
       for (var q = 0; q < list.length; ++q) {
         var c = list[q];
-        if (active[c] || block[cons[c][0]] === block[v]) continue;
-        var x = violation(c);
+        if (active[c]) continue;
+        var u = cons[c][0], from = block[u], into = block[v];
+        if (from === into) continue;
+        var x = from.posn + offset[u] + cons[c][2] - (into.posn + offset[v]);
         if (x > most) most = x, best = c;
       }
       if (best < 0) return;
@@ -2569,8 +2597,10 @@ function vpsc(desired, weight, cons, order, warm) {
   // The Lagrange multipliers of the active constraints of v's block, through the tree they form.
   var dfdv = function(v, via) {
     var d = weight[v] * (posn(v) - desired[v]);
-    outs[v].forEach(function(k) { if (active[k] && k !== via) { lm[k] = dfdv(cons[k][1], k); d += lm[k]; } });
-    ins[v].forEach(function(k) { if (active[k] && k !== via) { lm[k] = -dfdv(cons[k][0], k); d -= lm[k]; } });
+    var list = outs[v], q, k;
+    for (q = 0; q < list.length; ++q) if (active[k = list[q]] && k !== via) d += lm[k] = dfdv(cons[k][1], k);
+    list = ins[v];
+    for (q = 0; q < list.length; ++q) if (active[k = list[q]] && k !== via) d -= lm[k] = -dfdv(cons[k][0], k);
     return d;
   };
   // Joins the blocks across constraint k, which becomes tight.
@@ -2598,7 +2628,11 @@ function vpsc(desired, weight, cons, order, warm) {
       seen.add(b);
       dfdv(b.vars[0], -1);
       var split = -1, least = -1e-6;
-      b.vars.forEach(function(u) { ins[u].forEach(function(c) { if (active[c] && lm[c] < least) least = lm[c], split = c; }); });
+      for (var i = 0; i < b.vars.length; ++i) {
+        for (var q = 0, list = ins[b.vars[i]]; q < list.length; ++q) {
+          if (active[list[q]] && lm[list[q]] < least) least = lm[list[q]], split = list[q];
+        }
+      }
       if (split >= 0) splits.push(split);
     });
     if (!splits.length) break;
