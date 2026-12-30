@@ -11,6 +11,8 @@ d3-flow-route is built on [d3-force](https://github.com/d3/d3-force). It include
 
 [Try the interactive demo](https://rgb2hsv.github.io/d3-flow-route/examples/port-graph.html) ([source](./examples/port-graph.html)). Add nodes with the + button (click, or drag one into place), drag nodes, pin or unpin a node with the pin that shows when you hover it (dragged and added nodes start pinned), drag a wire's run to reroute it by hand, drag from a port to a port of the other kind (an output to an input, or back) to connect them, click a wire or node to select it (Shift-, Ctrl- or Cmd-click to select several, and click the background to clear them), delete the selected nodes and wires with the Delete button or key, Shift-drag empty space to pan the view and scroll to zoom it, hover a wire or port to highlight it, switch the flow between top-down and left-right, and tune the settle time, lane spacing and lane spread. The [documentation page](https://rgb2hsv.github.io/d3-flow-route/) explains how the layout and the router work, with figures and a lane playground.
 
+The paper [Auto-Routing for Force-Directed Dataflow Graphs](./paper/main.pdf) (PDF, [source](./paper)) explains how the forces and the router work, and measures them against [libavoid](https://github.com/mjwybrow/adaptagrams).
+
 ## Quick start
 
 d3-flow-route is an ES module with three dependencies: [d3-dispatch](https://github.com/d3/d3-dispatch), [d3-quadtree](https://github.com/d3/d3-quadtree) and [d3-timer](https://github.com/d3/d3-timer).

@@ -237,11 +237,11 @@ if (which.includes("large")) {
   }
 }
 
-// What is left in larger graphs, in percent, on the graphs of `large`. Nothing here is a time, so eight graphs run at once.
-// Takes about four minutes, and is not run by default.
+// What is left in larger graphs, in percent, on the graphs of `scale` with 48 nodes and more. Nothing here is a time, so
+// eight graphs run at once. Not run by default.
 if (which.includes("shares")) {
-  const sizes = [[11, 16], [13, 20], [15, 24]], jobs = [], done = [];
-  for (const kind of ["libavoid", "ours"]) for (const z of [...sizes].reverse()) for (const s of seeds.slice(0, 6)) jobs.push([...z, s, kind]);
+  const sizes = SIZES.slice(2), jobs = [], done = [];
+  for (const kind of ["libavoid", "ours"]) for (const z of [...sizes].reverse()) for (const s of seeds.slice(0, z[0] > 10 ? 6 : 20)) jobs.push([...z, s, kind]);
   const work = async () => { for (let job; (job = jobs.shift());) done.push(await new Promise((ok, no) => execFile(process.execPath, [fileURLToPath(import.meta.url), "large-one", ...job], (e, text) => e ? no(e) : ok(JSON.parse(text))))); };
   await Promise.all(Array.from({length: 8}, work));
   console.log("\n== shares: % of the wires' length on top of or close to another wire, % of wires through a node; crossings and length per wire");

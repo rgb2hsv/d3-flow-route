@@ -1,8 +1,7 @@
 # The repository's .gitignore skips Makefiles, for CMake.
 !Makefile
 
-# Build output. Figures are PDFs too, so only the paper itself is ignored.
-/main.pdf
+# Build output. The paper itself, main.pdf, is kept in the repository.
 /arxiv/
 /arxiv.tar.gz
 *.aux

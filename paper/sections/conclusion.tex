@@ -5,25 +5,17 @@ Forces and routing work well together when each handles the task that suits it. 
 the nodes go, and need only general properties of the wires: that they start at ports, point along the
 flow, and need clearance. The router handles each wire individually. No feedback from the routes to the
 nodes was needed to obtain wires that can be told apart in most places, as long as the graph is small.
-
-The measurements also show limits.
-\begin{itemize}
-  \item \emph{Crossings.} No force addresses them, and the router only orders lanes. It crosses wires a little more
-    often than \avoid{} in small graphs, and almost half again as often in large ones.
-  \item \emph{Crowded channels.} The width of a channel does not depend on how many wires will
-    use it. In most graphs some wires remain closer than a lane. The router knows which channels
-    are too narrow, and could tell the forces to widen them.
-  \item \emph{Stability.} After a small change, more wires move than with \avoid{}.
-  \item \emph{Size.} Time grows more than quadratically with the number of wires, and faster still beyond
-    about 500. There, many wires lie on top of each other and some go through nodes. Rerouting after a change
-    saves little.
-  \item \emph{Evaluation.} The graphs are random and from one family, and we did not conduct a user
-    study of how readable the drawings are.
-\end{itemize}
-The second point is the most promising direction for future work, because addressing it would close the
-loop between layout and routing. A first version could be simple: the crowding of \cref{eq:crowding} could
-be turned into extra clearance in the discs of the nodes on both sides of a channel.
-
-Even without such feedback, forces designed for ports turn most wires along the flow, and a router that
-shares channels evenly leaves little of their length crowded. For small dataflow graphs that are edited
-by hand, the combination is fast enough for interactive use.
+Using springs in both parts has a further advantage: adjustments to the routes can be animated smoothly along with
+changes to the node layout. When the wires are routed again, they glide to their new positions instead of jumping, as long as
+the nodes leave them enough clearance, which makes the change easier to follow. The measurements also show limits. No force addresses crossings, and the router only orders lanes: it crosses
+wires a little more often than \avoid{} in small graphs, and almost half again as often in large ones. After a
+small change, more wires move than with \avoid{}, and rerouting saves little time. Time grows more than
+quadratically with the number of wires, and in graphs of about 500 wires, many wires lie on top of each other
+and a few go through nodes. The most promising direction for future work is the crowded channels. The width
+of a channel does not depend on how many wires will use it, and in most graphs some wires remain closer than a lane.
+The router knows which channels are too narrow, and could tell the forces to widen them, which would close
+the loop between layout and routing. A first version could be simple: the crowding of \cref{eq:crowding} could
+be turned into extra clearance in the discs of the nodes on both sides of a channel. Even without such
+feedback, forces designed for ports turn most wires along the flow, and a router that shares channels evenly
+leaves little of their length crowded. For small dataflow graphs that are edited by hand, the combination is
+fast enough for interactive use.

@@ -61,15 +61,10 @@ whose ports have moved is therefore drawn as a plain elbow.
 \label{sec:memory}
 
 After a small change, a user expects a small difference~\citep{misue1995layout}. The router
-supports this by remembering its last result, in three ways.
-\begin{itemize}
-  \item A wire keeps its \emph{bends}. Its old route is moved to where its ports now are, and is
-    searched again only if it no longer fits. A route with more than two bends is
-    checked against a fresh search about once a second, and replaced if that saves more than
-    $2\clear$, so that unnecessary detours do not persist.
-  \item A run keeps its \emph{place}, as its preferred position in \cref{eq:qp}, and two runs keep their
-    order.
-  \item Wires \emph{far from the change} are not touched. Those near it are placed again, and those next to
-    them take part as runs that cannot move.
-\end{itemize}
+supports this by remembering its last result, in three ways. First, a wire keeps its \emph{bends}. Its old route is
+moved to where its ports now are, and is searched again only if it no longer fits. A route with more than two bends is
+checked against a fresh search about once a second, and replaced if that saves more than $2\clear$, so that
+unnecessary detours do not persist. Second, a run keeps its \emph{place}, as its preferred position in \cref{eq:qp}, and
+two runs keep their order. Third, wires \emph{far from the change} are not touched. Those near it are placed again, and
+those next to them take part as runs that cannot move.
 \Cref{sec:change} evaluates how well this works.

@@ -103,7 +103,7 @@ of the length that \avoid{} leaves on top involves a leg.
 
 \paragraph{Settings.}
 The result does not depend on these settings (\cref{tab:sweep}). The cost of a bend has little effect. A smaller
-spacing leaves less on top but more within 10 pixels. A cost for crossings halves them at best, at 20 to 50 times the time.
+spacing leaves less on top but more within 10 pixels. A cost for crossings halves them at best, at 20 to 50\x{} the time.
 Letting the wires of one port share trunks lowers crossings to 2.53 per wire, but raises the length on top to 60 pixels, even though
 pairs that share a port are not counted.
 Letting \avoid{} move the legs brings the length on top down to 8 pixels, but then wires no longer
@@ -174,7 +174,7 @@ depend on how crowded the whole neighborhood is, so a small move can change the 
 
 \paragraph{While nodes move.}
 Memory is more effective when the layout is routed on every tick (\cref{tab:change}, right). It
-cuts jumps to about a third, below those of \avoid{}. Even so, about 4\% of wires change their number of bends on any tick, four times as many
+cuts jumps to about a third, below those of \avoid{}. Even so, about 4\% of wires change their number of bends on any tick, 4\x{} as many
 as with \avoid{}. At 60 ticks a second, that is more than twice a second for each wire. This is why \cref{alg:loop} does not route while nodes move.
 
 \subsection{Time}
@@ -183,28 +183,25 @@ as with \avoid{}. At 60 ticks a second, that is more than twice a second for eac
 \begin{figure}[t]
   \centering
   \input{figures/time}
-  \caption{Median time against the number of wires, for graphs of 12 to 360 nodes in boxes of equal density
-    (20 graphs each, 6 from 466 wires on). \emph{Forces} is a whole layout of 300 ticks. The others are for one
+  \caption{Median time against the number of wires, for graphs of 12 to 176 nodes in boxes of equal density
+    (20 graphs each, 6 with 466 wires). \emph{Forces} is a whole layout of 300 ticks. The others are for one
     routing of all wires.}
   \label{fig:time}
 \end{figure}
 
 \Cref{fig:time} shows how time grows with the size of the graph. The 300 ticks of the forces grow
 almost in proportion to it. Routing grows much faster. Our router and \avoid{} take the same time at about \key{113}
-wires. At 51 wires \avoid{} is \key{1.3 times} as fast. Above 113 ours is faster, and its lead grows: 1.4 times at 242
-wires, three times at 466 (0.95 seconds against 2.8), and \key{four times} at 713 and at 983 (13 seconds against 53). It was
-faster on all 18 graphs of these last three sizes.
+wires. At 51 wires \avoid{} is \key{1.3\x} as fast. Above 113 ours is faster, and its lead grows: 1.4\x{} at 242
+wires, and \key{3\x} at 466 (0.95 seconds against 2.8), where it was faster on all 6 graphs.
 
-The slope is not constant. From 113 to 466 wires, our time grows with about the power 2.2 of the number of wires and that of \avoid{} with
-the power 3. From 466 to 983 wires it is about the power 3.5 for ours and 4 for \avoid{}. Neither router is fit for
-interactive use at that size.
+From 113 to 466 wires, our time grows with about the power 2.2 of the number of wires and that of \avoid{} with
+the power 3. We stop there, since a routing then takes about a second or more, which is too slow for interactive use with either router.
 
 Most of our time is spent on the lanes rather than on the search, and more so in large graphs. At 51 wires (24 nodes), separating the runs takes 69\% and the search 9\%.
-At 466 wires (176 nodes) it is 82\% and 10\%, and at 983 wires (360 nodes) 93\% and 5\%.
-The first search takes 0.3 seconds of the 13. The second one needs an efficient implementation, because there are many crowded pairs of
+At 466 wires (176 nodes) it is 82\% and 10\%. The first search takes 0.04 seconds of the 0.95. The second one needs an efficient implementation, because there are many crowded pairs of
 runs in a large graph. The pairs that a run lies along are looked up by the line it is on, and its cost is added to that of the
 run it turned from. Checking each run, and all the runs before it on its path,
-against every pair finds the same routes, but at 983 wires the search then takes 67\% of the time, and routing 50 seconds. In all but the smallest
+against every pair finds the same routes, but takes far longer in large graphs. In all but the smallest
 graphs the lanes are laid out 12 times for one result: over two axes, up to three ways to
 split legs, before and after the second search.
 
@@ -221,34 +218,34 @@ were placed again. Judging nearness run by run would be a natural improvement.
   \caption{What is left in larger graphs. \emph{On top} and \emph{close} are the shares of the wires' length along which at
     least one other wire lies on top or close. Unlike in \cref{tab:router}, a place counts once, however many wires share it.
     \emph{Through a node} is the share of wires that cross a node's rectangle. Crossings and length (in pixels) are per wire. The
-    first size is that of \cref{tab:router}, and the others are means over 6 graphs.}
+    first size is that of \cref{tab:router}. The others are those of \cref{fig:time}, with as many graphs.}
   \label{tab:large}
   \begin{tabular}{@{}rlrrrrr@{}}
     \toprule
     Wires & Router & On top & Close & Through a node & Crossings & Length \\
     \midrule
-    48  & Ours     &  0.5\% &  9.9\% & 0\%   &  3.2 &   316 \\
-        & \avoid{} &  5.0\% & 29.8\% & 0\%   &  3.0 &   309 \\
+    48  & Ours     & 0.5\% & 9.9\% & 0\% & 3.2 & 316 \\
+        & \avoid{} & 5.0\% & 29.8\% & 0\% & 3.0 & 309 \\
     \addlinespace
-    466 & Ours     & 22.5\% & 60.3\% & 0.1\% & 21.3 &   747 \\
-        & \avoid{} & 54.4\% & 72.3\% & 0\%   & 14.3 &   710 \\
+    113 & Ours     & 3.0\% & 23.3\% & 0\% & 6.4 & 437 \\
+        & \avoid{} & 17.3\% & 47.1\% & 0\% & 5.2 & 416 \\
     \addlinespace
-    713 & Ours     & 35.0\% & 69.7\% & 1.1\% & 33.1 &   903 \\
-        & \avoid{} & 64.2\% & 79.3\% & 0\%   & 22.2 &   863 \\
+    242 & Ours     & 11.4\% & 45.3\% & 0\% & 12.8 & 593 \\
+        & \avoid{} & 37.4\% & 63.7\% & 0\% & 8.8 & 555 \\
     \addlinespace
-    983 & Ours     & \key{43.2\%} & 75.5\% & \key{1.8\%} & \key{44.8} & 1,043 \\
-        & \avoid{} & \key{70.5\%} & 83.3\% & \key{0\%}   & \key{30.6} &   999 \\
+    466 & Ours     & \key{22.5\%} & 60.3\% & \key{0.1\%} & \key{21.3} & 747 \\
+        & \avoid{} & \key{54.4\%} & 72.3\% & \key{0\%} & \key{14.3} & 710 \\
     \bottomrule
   \end{tabular}
 \end{table}
 
 Time is not the only limit. \Cref{tab:large} shows that neither router keeps the wires of a large graph
-apart. The box has the same area per node at all sizes, but a wire may start in any earlier layer, so at 983 wires the average wire is over three times
-as long as at 48. The area for one node then has to hold four times the length of wire, and the channels
-overflow. At 983 wires, 43.2\% of the length of our wires has another wire on top of it, against 70.5\% with \avoid{}. The lead of our router
+apart. The box has the same area per node at all sizes, but a wire may start in any earlier layer, so at 466 wires the average wire is over 2\x{}
+as long as at 48. The area for one node then has to hold about 3\x{} the length of wire, and the channels
+overflow. At 466 wires, 22.5\% of the length of our wires has another wire on top of it, against 54.4\% with \avoid{}. The lead of our router
 shrinks as graphs grow, and it crosses wires almost half again as often, compared with 9\% more often in small graphs.
 
-Our router also leads some wires through nodes, which \avoid{} never does. The cause is the limit of 192 runs for one search
-(\cref{sec:search}). On these large graphs, some searches reach it before they find the target. With a limit of
-20,000 the first search led no wire through a node, instead of 109 of 5,896 in the graphs with 360 nodes, and it took only 5\% longer.
-The limit should grow with the graph.
+Our router also leads a few wires through nodes, which \avoid{} never does. The cause is the limit of 192 runs for one search
+(\cref{sec:search}). On large graphs, some searches reach it before they find the target. This matters more beyond the sizes shown here:
+in graphs with 360 nodes, the first search led 109 of 5,896 wires through a node. With a limit of
+20,000 it led none, and took only 5\% longer. The limit should grow with the graph.

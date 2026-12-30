@@ -20,12 +20,10 @@ are 10 pixels here. \Cref{fig:pipeline} shows the steps.
 
 The path of each wire is searched independently, in the manner of A*~\citep{hart1968formal}. The
 search does not use a grid. Its unit is a \emph{run}, a straight piece that extends as far as is useful
-(\cref{fig:search}):
-\begin{itemize}
-  \item toward the target, until it is level with it; or,
-  \item if the target lies behind, just past the obstacle that stopped the run before; but
-  \item never farther than $\clear$ before the first obstacle in the way.
-\end{itemize}
+(\cref{fig:search}). A run goes toward the target until it is level with it. If the target lies behind, the run instead goes
+just past the obstacle that stopped the run before. In either case, it never comes closer than $\clear$ to the first
+obstacle in its way.
+
 Where a run ends, two new ones start, one to each side. The next run to extend is the one with
 the lowest
 \begin{equation}
@@ -59,13 +57,9 @@ remaining steps separate them, one axis at a time: first the vertical runs,
 which slide sideways, and then the horizontal ones.
 
 A run can slide if the runs before and after it are both at right angles to it. The first and last
-runs, the \emph{legs}, are tied to their ports and cannot slide. Each run has two pairs of limits:
-\begin{itemize}
-  \item \emph{hard} limits $[l, u]$, past which it would enter a node or bend a neighboring run
-    backward; and
-  \item \emph{soft} limits inside them, which leave some distance to nodes and keep stubs long
-    enough to see.
-\end{itemize}
+runs, the \emph{legs}, are tied to their ports and cannot slide. Each run has two pairs of limits.
+Past its \emph{hard} limits $[l, u]$, it would enter a node or bend a neighboring run backward. Its \emph{soft} limits lie
+inside them, and leave some distance to nodes and keep stubs long enough to see.
 Each run also has a preferred position $d$ within its soft limits. For a run whose neighbors leave on
 opposite sides, this is the middle of its channel. For one that wraps around a node, it is the
 position that the search found, and for one that was drawn before, its previous position.
@@ -134,7 +128,7 @@ The router tries this for all crowded legs, and then only for those whose wires 
 \paragraph{Second search.}
 If runs are still closer than $\lane$, the channel may be too small for all the wires that were sent
 through it. Each wire at such a spot is searched once more, with every pixel along
-the spot costing twice as much. It may then take a longer route through a wider channel.
+the spot costing 2\x{} as much. It may then take a longer route through a wider channel.
 
 \subsection{Spreading Lanes with Springs}
 \label{sec:spreading}

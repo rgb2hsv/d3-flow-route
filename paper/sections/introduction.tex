@@ -49,18 +49,11 @@ between parallel wires, and to let the wires glide to their new positions when t
   \label{fig:teaser}
 \end{figure}
 
-Our contributions are:
-\begin{itemize}
-  \item a set of forces for graphs with ports: a spring between ports with a term that turns it
-    along the flow, balanced buoyancy, and walls that no unpinned node can cross
-    (\cref{sec:layout});
-  \item an orthogonal router that places lanes exactly and then spreads them with springs, so
-    that lanes share a channel evenly even when it is too narrow for them (\cref{sec:routing});
-  \item an analysis of how the clearance between nodes determines the capacity of a channel, and of
-    when to route
-    (\cref{sec:combined});
-  \item measurements of what each force and each routing stage adds, and a comparison with
-    \avoid{}, including where \avoid{} is better (\cref{sec:experiments}); and
-  \item the computation of every force, with its energy, its stability, and its limits, checked
-    against the code (\cref{sec:forces}).
-\end{itemize}
+This paper makes five contributions. The first is a set of forces for graphs with ports: a spring between
+ports with a term that turns it along the flow, balanced buoyancy, and walls that no unpinned node can cross
+(\cref{sec:layout}). The second is an orthogonal router that places lanes exactly and then spreads them with
+springs, so that lanes share a channel evenly even when it is too narrow for them (\cref{sec:routing}). Third,
+we analyze how the clearance between nodes determines the capacity of a channel, and when to route
+(\cref{sec:combined}). Fourth, we measure what each force and each routing stage adds, and compare the router with
+\avoid{}, including where \avoid{} is better (\cref{sec:experiments}). Finally, we derive the computation of every
+force, with its energy, its stability, and its limits, and check it against the code (\cref{sec:forces}).

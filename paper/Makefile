@@ -10,6 +10,7 @@ watch:
 arxiv: all
 	./make-arxiv.sh
 
+# Keeps main.pdf, which is in the repository.
 clean:
-	latexmk -C main.tex
+	latexmk -c main.tex
 	rm -rf main.bbl arxiv arxiv.tar.gz
