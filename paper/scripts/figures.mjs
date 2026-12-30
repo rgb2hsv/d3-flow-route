@@ -1,8 +1,8 @@
 // Draws the paper's figures from the library's own output, as TikZ, into figures/drawn/.
 import {mkdirSync, readFileSync, writeFileSync} from "node:fs";
-import {portBox, portPosition, routePortLinks, orthogonalRouter} from "../../src/index.js";
+import {portPosition, routePortLinks, orthogonalRouter} from "../../src/index.js";
 import {makeGraph, place, simulationOf, rest, routerOf, measure} from "./graphs.mjs";
-import {Libavoid} from "./libavoid.mjs";
+import {Libavoid, routeEast} from "./libavoid.mjs";
 
 const dir = new URL("../figures/drawn/", import.meta.url);
 mkdirSync(dir, {recursive: true});
@@ -25,7 +25,8 @@ function nodes(g, radius = 0.8) {
   });
 }
 const color = l => WIRES[(l.source.id * 5 + l.sourcePort) % WIRES.length];
-const straight = g => g.links.map(l => `\\draw[${color(l)}, line width=0.35pt] ${P(portPosition(l.source, "output", l.sourcePort))} -- ${P(portPosition(l.target, "input", l.targetPort))};`);
+// Links as lines between the centers of their nodes; the nodes are drawn over the ends.
+const straight = g => g.links.map(l => `\\draw[${color(l)}, line width=0.35pt] ${P([l.source.x, l.source.y])} -- ${P([l.target.x, l.target.y])};`);
 const wires = (g, w = 0.45) => g.links.map(l => `\\draw[${color(l)}, line width=${w}pt] ${l.path.map(P).join(" -- ")};`);
 const frame = g => `\\draw[black!30, line width=0.3pt] (0,0) rectangle (${g.box});`;
 
@@ -41,9 +42,10 @@ const frame = g => `\\draw[black!30, line width=0.3pt] (0,0) rectangle (${g.box}
   console.log("teaser", measure(g));
 }
 
-// The same crowded spot after each stage, and by libavoid. The spot is where the search leaves the most length on top.
+// One channel of a graph after each stage, and by libavoid. The same three wires pass through it in all four drawings and
+// share no ports; they are drawn in color and the others in gray. Prints the gaps between the three at x = t.
 {
-  const seed = 12, W = 330, H = 250, g = place(makeGraph(seed), "random");
+  const [x, y, W, H, t] = [270, 40, 300, 150, 420], shown = [3, 13, 23], g = place(makeGraph(21), "random");
   rest(simulationOf(g));
   const variants = {
     search: () => routePortLinks(routerOf(g).separateLanes(false), g.nodes, g.links),
@@ -51,50 +53,23 @@ const frame = g => `\\draw[black!30, line width=0.3pt] (0,0) rectangle (${g.box}
     springs: () => routePortLinks(routerOf(g), g.nodes, g.links),
     libavoid: () => new Libavoid(g).route()
   };
-  const inside = (x, y) => ({nodes: g.nodes, links: g.links.map(l => l), box: [W, H], at: [x, y]});
-  // Length of parallel runs of different wires closer than a lane within the window.
-  const crowd = (x, y) => {
-    let sum = 0; const runs = [];
-    for (const l of g.links) for (let i = 0; i + 1 < l.path.length; ++i) {
-      const [a, b] = [l.path[i], l.path[i + 1]], k = Math.abs(a[1] - b[1]) < 1e-3 ? 0 : 1, lo = k ? y : x, hi = lo + (k ? H : W), c = a[1 - k], clo = k ? x : y;
-      if (c < clo || c > clo + (k ? W : H)) continue;
-      const a0 = Math.max(lo, Math.min(a[k], b[k])), a1 = Math.min(hi, Math.max(a[k], b[k]));
-      if (a1 > a0) runs.push({l, k, c, a0, a1});
+  const line = (l, style) => `\\draw[${style}] ${l.path.map(P).join(" -- ")};`;
+  const heightAt = l => {
+    for (let i = 0; i + 1 < l.path.length; ++i) {
+      const [a, b] = [l.path[i], l.path[i + 1]];
+      if (Math.abs(a[1] - b[1]) < 1e-3 && Math.min(a[0], b[0]) <= t && t <= Math.max(a[0], b[0]) && a[1] > y && a[1] < y + H) return a[1];
     }
-    runs.forEach((r, i) => runs.slice(i + 1).forEach(q => { if (q.k === r.k && q.l !== r.l && Math.abs(q.c - r.c) < 9.9 && !(q.l.source === r.l.source && q.l.sourcePort === r.l.sourcePort) && !(q.l.target === r.l.target && q.l.targetPort === r.l.targetPort)) sum += Math.max(0, Math.min(q.a1, r.a1) - Math.max(q.a0, r.a0)); }));
-    return sum;
-  };
-  variants.search();
-  let best = [-1];
-  for (let x = 0; x <= g.box[0] - W; x += 20) for (let y = 0; y <= g.box[1] - H; y += 20) { const c = crowd(x, y); if (c > best[0]) best = [c, x, y]; }
-  const [, x, y] = best;
-  // Arrows to places where the stages differ: two wires (by index), the axis they run along, where along it, and where
-  // the label goes, all in pixels from the corner of the window. The distance is measured from the paths.
-  const spots = {one: [3, 16, 1, 110, 82, 110], two: [5, 10, 0, 190, 262, 62], three: [4, 27, 0, 299, 216, 196]};
-  const notes = {
-    search: [[1, ...spots.one], [2, ...spots.two], [3, ...spots.three]],
-    lanes: [[1, ...spots.one], [2, ...spots.two], [3, ...spots.three]],
-    springs: [[1, ...spots.one], [2, ...spots.two], [3, ...spots.three]],
-    libavoid: [[1, 11, 16, 1, 110, 82, 110], [3, ...spots.three], [4, 0, 30, 1, 20, 240, 62]]
-  };
-  const arrow = ([number, i, j, axis, along, lx, ly]) => {
-    const at = l => {
-      for (let q = 0; q + 1 < l.path.length; ++q) {
-        const [a, b] = [l.path[q], l.path[q + 1]], t = along + (axis ? y : x);
-        if (Math.abs(a[1 - axis] - b[1 - axis]) < 1e-3 && Math.min(a[axis], b[axis]) <= t && t <= Math.max(a[axis], b[axis])) return a[1 - axis];
-      }
-      throw new Error(`note ${number}: a wire is not there`);
-    };
-    const [p, q] = [at(g.links[i]), at(g.links[j])], gap = Math.abs(p - q), mid = (p + q) / 2, tip = axis ? [mid, y + along] : [x + along, mid];
-    console.log("  note", number, "gap", gap.toFixed(1));
-    return [`\\node[fill=white, inner sep=1.5pt, font=\\scriptsize] (note) at ${P([x + lx, y + ly])} {\\textbf{${number}}\\enspace ${gap < 0.5 ? "on top" : `${gap.toFixed(0)} px`}};`,
-      `\\draw[black, line width=0.9pt, -{Stealth[length=5pt]}] (note) -- ${P(tip)};`];
+    throw new Error("a wire is not in the channel");
   };
   for (const [name, run] of Object.entries(variants)) {
     g.links.forEach(l => { l.path = null; });
     run();
-    console.log(name, "px closer than a lane in the window:", crowd(x, y).toFixed(0));
-    save("spot-" + name, 0.66, [`\\clip (${x},${y}) rectangle (${x + W},${y + H});`, ...wires(g, 0.8), ...nodes(g, 3), ...notes[name].flatMap(arrow), `\\draw[black!30, line width=0.6pt] (${x},${y}) rectangle (${x + W},${y + H});`]);
+    const at = shown.map(i => heightAt(g.links[i])).sort((a, b) => a - b);
+    console.log(name, "gaps between the three wires", at.slice(1).map((v, i) => (v - at[i]).toFixed(1)).join(" "));
+    save("spot-" + name, 0.75, [`\\clip (${x},${y}) rectangle (${x + W},${y + H});`,
+      ...g.links.filter((l, i) => !shown.includes(i)).map(l => line(l, "black!22, line width=0.6pt")), ...nodes(g, 3),
+      ...shown.map((i, k) => line(g.links[i], `${WIRES[k]}, line width=1.4pt`)),
+      `\\draw[black!30, line width=0.6pt] (${x},${y}) rectangle (${x + W},${y + H});`]);
   }
 }
 
@@ -114,26 +89,27 @@ SearchRun.prototype.updateDistToDestination = function(t) { runs.push(this); ret
     ++k;
     lines.push(`\\draw[black!65, line width=0.6pt, -{Stealth[length=3.5pt]}] ${P(r.start)} -- ${P(r.end)};`);
   }
-  lines.push(`\\draw[ours, line width=1.3pt] ${path.map(P).join(" -- ")};`, `\\fill[black] ${P(from)} circle[radius=1.6pt] node[above=1pt] {from};`, `\\fill[black] ${P(to)} circle[radius=1.6pt] node[below=1pt] {to};`);
-  save("search", 0.72, lines);
+  lines.push(`\\draw[ours, line width=1.3pt] ${path.map(P).join(" -- ")};`, `\\fill[black] ${P(from)} circle[radius=1.6pt] node[left=1pt, font=\\footnotesize] {from};`, `\\fill[black] ${P(to)} circle[radius=1.6pt] node[right=1pt, font=\\footnotesize] {to};`);
+  save("search", 0.45, lines);
   console.log("search:", m.runs.length, "runs made,", k, "with length; path", JSON.stringify(path));
 }
 
-// Lanes in a wide and in a narrow channel between two nodes, placed and then spread (the setup of the library's test of
-// narrow channels: bounds leave no way round the nodes). Prints the gaps, the nodes' edges included.
+// Lanes in a wide and in a narrow channel between two nodes, placed, then spread, and by libavoid (the setup of the library's
+// test of narrow channels: bounds leave no way round the nodes). Prints the gaps, the nodes' edges included.
 for (const [name, count, height] of [["wide", 4, 100], ["narrow", 7, 50]]) {
   const top = 80, bottom = top + height, X = 300;
   const boxes = [{x: 0, y: -40, width: X, height: 120}, {x: 0, y: bottom, width: X, height: 120}];
-  for (const [stage, set] of [["placed", r => r.laneCapture(0)], ["spread", r => r]]) {
+  for (const [stage, set] of [["placed", r => r.laneCapture(0)], ["spread", r => r], ["libavoid", null]]) {
     const links = Array.from({length: count}, (_, i) => ({from: [-50 - i * 10, top - 20], to: [X + 50 + i * 10, bottom + 20], direction: "east", path: []}));
-    const router = set(orthogonalRouter().borderSpacing(10)).obstacles(boxes).bounds([[-250, -40], [X + 250, bottom + 120]]);
-    router.route(links);
+    const bounds = [[-250, -40], [X + 250, bottom + 120]];
+    if (set) set(orthogonalRouter().borderSpacing(10)).obstacles(boxes).bounds(bounds).route(links);
+    else routeEast(links, boxes, bounds);
     const lanes = links.map(l => l.path.find((p, i) => i + 1 < l.path.length && Math.abs(p[1] - l.path[i + 1][1]) < 1e-3 && Math.min(p[0], l.path[i + 1][0]) < 1 && Math.max(p[0], l.path[i + 1][0]) > X - 1)[1]).sort((a, b) => a - b);
     const at = [top, ...lanes, bottom];
     console.log(name, stage, "gaps", at.slice(1).map((v, i) => (v - at[i]).toFixed(1)).join(" "));
-    const lines = [`\\clip (70,${top - 14}) rectangle (${X - 70},${top + 114});`];
+    const lines = [`\\clip (10,${top - 14}) rectangle (${X - 10},${top + 114});`];
     for (const b of boxes) lines.push(`\\filldraw[inner, draw=black!55, line width=0.4pt, rounded corners=3pt] (${b.x},${b.y}) rectangle (${b.x + b.width},${b.y + b.height});`);
-    for (const l of links) lines.push(`\\draw[ours, line width=0.9pt] ${l.path.map(P).join(" -- ")};`);
+    for (const l of links) lines.push(`\\draw[${set ? "ours" : "theirs"}, line width=0.9pt] ${l.path.map(P).join(" -- ")};`);
     save(`channel-${name}-${stage}`, 0.62, lines);
   }
 }

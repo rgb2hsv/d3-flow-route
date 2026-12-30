@@ -1,0 +1,11 @@
+
+== shares: % of the wires' length on top of or close to another wire, % of wires through a node; crossings and length per wire
+                                        wires    top %  close %through %crossings   length  covered
+22 nodes, ours                             48      0.5      9.9      0.0     3.22   316.40     1.07
+22 nodes, libavoid                         48      5.0     29.8      0.0     2.96   308.68    13.34
+176 nodes, ours                           466     22.5     60.3      0.1    21.35   746.51   170.05
+176 nodes, libavoid                       466     54.4     72.3      0.0    14.33   710.33   708.33
+260 nodes, ours                           713     35.0     69.7      1.1    33.15   903.01   441.72
+260 nodes, libavoid                       713     64.2     79.3      0.0    22.16   863.13  1406.65
+360 nodes, ours                           983     43.2     75.5      1.8    44.83  1042.87   775.04
+360 nodes, libavoid                       983     70.5     83.3      0.0    30.59   998.97  2031.16

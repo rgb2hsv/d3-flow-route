@@ -10,10 +10,15 @@
   \draw[black!60, dashed] (s) -- (t) node[pos=0.5, above=1pt, black] {$\vect{r} = \ell\,\vect{e}$};
   \fill (s) circle[radius=1.8pt] node[left=2pt] {$\vect{p}_s$};
   \fill (t) circle[radius=1.8pt] node[above=2pt] {$\vect{p}_t$};
+  % The force is measured between the ports, but moves the whole nodes: its arrows start at their centers.
   % e = (0.9965, -0.0839) on the page; across, toward the flow: (0.0839, 0.9965)
-  \draw[->, very thick, ours] (t) -- ++(-46,3.9);
-  \draw[->, very thick, theirs] (t) -- ++(5,59) node[below=1pt, black] {turning};
-  \draw[->, very thick, ours] (s) -- ++(46,-3.9) node[pos=0.55, below=2pt, black] {spring};
-  \draw[->, very thick, theirs] (s) -- ++(-5,-59) node[above=1pt, black] {turning};
+  \coordinate (cs) at (38,17);
+  \coordinate (ct) at (228,61);
+  \draw[->, very thick, ours] (ct) -- ++(-64,5.4) node[left=1pt, black] {spring};
+  \draw[->, very thick, theirs] (ct) -- ++(5,59) node[below=1pt, black] {turning};
+  \draw[->, very thick, ours] (cs) -- ++(64,-5.4) node[right=1pt, black] {spring};
+  \draw[->, very thick, theirs] (cs) -- ++(-5,-59) node[above=1pt, black] {turning};
+  \fill (cs) circle[radius=1.8pt];
+  \fill (ct) circle[radius=1.8pt];
   \draw[->, thick] (350,16) -- ++(0,46) node[midway, right=2pt] {$\vect{u}$, the flow};
 \end{tikzpicture}

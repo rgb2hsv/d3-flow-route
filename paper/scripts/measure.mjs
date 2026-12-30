@@ -1,12 +1,12 @@
 // Runs the paper's experiments and prints their numbers. Everything but the times is deterministic.
-//   node scripts/measure.mjs [layout] [router] [sweep] [change] [motion] [scale] [large] [limit] [stages] [unify]
+//   node scripts/measure.mjs [layout] [router] [sweep] [change] [motion] [scale] [large] [shares] [limit] [stages] [unify]
 // The experiments do not depend on each other: run them as separate processes to save time. motion=K and scale=K
 // run only row K of theirs (from 0).
 import {execFile} from "node:child_process";
 import {readFileSync} from "node:fs";
 import {fileURLToPath} from "node:url";
 import {portBox, routePortLinks} from "../../src/index.js";
-import {makeGraph, place, simulationOf, rest, routerOf, measure, mean, median, quantile, SPACING} from "./graphs.mjs";
+import {makeGraph, place, simulationOf, rest, routerOf, measure, shares, mean, median, quantile, SPACING} from "./graphs.mjs";
 import {Libavoid} from "./libavoid.mjs";
 
 const which = process.argv.slice(2), want = name => !which.length || which.some(w => w.split("=")[0] === name);
@@ -214,7 +214,7 @@ if (which[0] === "large-one") {
   else if (kind === "steps") { r = ours()(g); out.self = noTime(); timeSteps(r.r, out.self); at = clock(); r.route(); }
   else { at = clock(); r = {search: ours(r => r.separateLanes(false)), ours: ours(), libavoid: avoid()}[kind](g); r.route(); }
   out.ms = clock() - at;
-  if (r) out.m = measure(g);
+  if (r) out.m = measure(g), out.shares = shares(g);
   console.log(JSON.stringify(out));
 }
 if (which.includes("large")) {
@@ -235,6 +235,20 @@ if (which.includes("large")) {
     const t = of("steps"), total = t.reduce((a, d) => a + d.ms, 0);
     console.log(`  steps     ${Object.entries(steps).map(([k, name]) => `${name} ${(100 * t.reduce((a, d) => a + d.self[k], 0) / total).toFixed(0)}%`).join(", ")}; lane passes ${mean(t.map(d => d.self.trials)).toFixed(1)}`);
   }
+}
+
+// What is left in larger graphs, in percent, on the graphs of `large`. Nothing here is a time, so eight graphs run at once.
+// Takes about four minutes, and is not run by default.
+if (which.includes("shares")) {
+  const sizes = [[11, 16], [13, 20], [15, 24]], jobs = [], done = [];
+  for (const kind of ["libavoid", "ours"]) for (const z of [...sizes].reverse()) for (const s of seeds.slice(0, 6)) jobs.push([...z, s, kind]);
+  const work = async () => { for (let job; (job = jobs.shift());) done.push(await new Promise((ok, no) => execFile(process.execPath, [fileURLToPath(import.meta.url), "large-one", ...job], (e, text) => e ? no(e) : ok(JSON.parse(text))))); };
+  await Promise.all(Array.from({length: 8}, work));
+  console.log("\n== shares: % of the wires' length on top of or close to another wire, % of wires through a node; crossings and length per wire");
+  head(["wires", "top %", "close %", "through %", "crossings", "length", "covered"]);
+  const line = (name, list) => row(name, [f(mean(list.map(d => d.m.wires)), 0), ...["top", "near", "through"].map(k => f(mean(list.map(d => d.shares[k])))), ...["crossings", "length", "covered"].map(k => f(per(list.map(d => d.m), k, "wires"), 2))]);
+  for (const [kind, router] of [["ours", ours()], ["libavoid", avoid()]]) line(`22 nodes, ${kind}`, seeds.map(s => { const g = settled(s), r = router(g); r.route(); const d = {m: measure(g), shares: shares(g)}; r.delete(); return d; }));
+  for (const [layers, width] of sizes) for (const kind of ["ours", "libavoid"]) line(`${layers * width} nodes, ${kind}`, done.filter(d => d.kind === kind && d.size === layers * width));
 }
 
 // The search gives up after MAX_PATHS runs. How many wires then go through a node, and what a higher limit costs.

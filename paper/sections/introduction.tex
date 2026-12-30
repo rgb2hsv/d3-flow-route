@@ -1,36 +1,37 @@
 \section{Introduction}
 \label{sec:introduction}
 
-A dataflow graph shows steps as boxes and data as wires. Each box has input ports on one side
+A dataflow graph shows steps as nodes and data as wires. Each node has input ports on one side
 and output ports on the other, and a wire runs from an output port to an input port. Such
-graphs are edited by hand, so the drawing has to be good and it has to be quick: a person drags
-a box and expects the rest to follow.
+graphs are edited by hand, so a drawing must be both good and quick to compute: a user drags
+a node and expects the rest to follow.
 
-Two things make the drawing readable. The nodes should follow the flow, so that a wire leaves
-the bottom of one box and enters the top of a box below it. And the wires should be easy to
-follow, as horizontal and vertical runs that go around the boxes and do not lie on top of each
-other. The first is a matter of where the nodes are, the second of how the wires pass between
+Two things make such a drawing readable. The nodes should follow the flow, so that a wire leaves
+the bottom of one node and enters the top of a node below it. The wires should be easy to
+follow, as horizontal and vertical runs that go around the nodes and do not lie on top of each
+other. The first depends on where the nodes are placed, the second on how the wires pass between
 them.
 
-Force-directed layout~\citep{fruchterman1991graph} is good at the first kind of question. It
-handles any graph, moves smoothly when the graph changes, and takes new wishes as new forces.
-But it treats a link as a spring between two points. It knows nothing of ports, of direction, or
-of the space that wires need. Orthogonal connector routing~\citep{wybrow2010orthogonal} answers
-the second question, but takes the nodes as they are. If they leave no room, or face away from
-each other, the wires are crowded or long whatever the router does.
+Force-directed layout~\citep{fruchterman1991graph} is good at the first task. It
+handles any graph, moves smoothly when the graph changes, and can be extended by adding forces.
+However, it treats a link as a spring between two points, and has no notion of ports, of
+direction, or of the space that wires need. Orthogonal connector routing~\citep{wybrow2010orthogonal} addresses
+the second task, but takes the nodes as they are. If they leave no clearance, or face away from
+each other, the wires are crowded or long regardless of the router.
 
 This paper describes how \lib{}\footnote{\url{https://github.com/rgb2hsv/d3-flow-route}} joins the two (\cref{fig:teaser}). It extends
 \texttt{d3-force}, the simulation of the D3 library~\citep{bostock2011d3}, with forces made for
-ports, and adds an orthogonal router. The forces do not look at wires, and the router does not
-move nodes. What joins them is that each force is chosen for something the router needs: wires
-that point along the flow, room between nodes for lanes, and a way around along the walls. The
-router in turn uses springs where they suit it, to share out the room between parallel wires.
+ports, and adds an orthogonal router. The forces do not depend on the routes, and the
+router does not move nodes. The two fit together because each force is chosen for something the
+router needs: wires that point along the flow, clearance between nodes for lanes, and a way
+around the graph along the walls. The router in turn uses springs to share out the clearance
+between parallel wires, and to let the wires glide to their new positions when the layout changes.
 
 \begin{figure}[t]
   \centering
   \begin{subfigure}{0.328\linewidth}
     \centering\input{figures/drawn/teaser-start}
-    \caption{Start: random places}
+    \caption{Start: random positions}
   \end{subfigure}\hfill
   \begin{subfigure}{0.328\linewidth}
     \centering\input{figures/drawn/teaser-rest}
@@ -41,20 +42,22 @@ router in turn uses springs where they suit it, to share out the room between pa
     \caption{Routed}
   \end{subfigure}
   \caption{A graph of 22 nodes and 42 wires. Sources are green and sinks are orange. (a)~The
-    nodes start anywhere in the box. (b)~After 300 ticks the forces have turned most wires to
-    point down and left room between the nodes. (c)~The router draws the wires in that room.
-    Wire colors only help to tell neighbors apart.}
+    nodes start at random positions in the bounding box. (b)~After 300 ticks the forces have turned most wires to
+    point down and left clearance between the nodes. (c)~The router draws the wires in that clearance.
+    In (a) and (b), a line joins the centers of two linked nodes; in (c), wires run from port to port.
+    Wire colors serve only to distinguish neighbors.}
   \label{fig:teaser}
 \end{figure}
 
 Our contributions are:
 \begin{itemize}
   \item a set of forces for graphs with ports: a spring between ports with a term that turns it
-    along the flow, balanced buoyancy, and walls that no free node can cross
+    along the flow, balanced buoyancy, and walls that no unpinned node can cross
     (\cref{sec:layout});
   \item an orthogonal router that places lanes exactly and then spreads them with springs, so
     that lanes share a channel evenly even when it is too narrow for them (\cref{sec:routing});
-  \item an account of what each part gives the other, and of when to route
+  \item an analysis of how the clearance between nodes determines the capacity of a channel, and of
+    when to route
     (\cref{sec:combined});
   \item measurements of what each force and each routing stage adds, and a comparison with
     \avoid{}, including where \avoid{} is better (\cref{sec:experiments}); and

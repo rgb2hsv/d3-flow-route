@@ -5,16 +5,16 @@
 
 A node is a rectangle of width $w$ and height $h$ centered at $\vect{x}$. Its input ports are
 spaced evenly along the top and its output ports along the bottom, each at the end of a short
-stub of length $\lambda$. With $y$ pointing down, output port $j$ of $n$ is at
+stub of length $\stub$. With $y$ pointing down, output port $j$ of $n$ is at
 \begin{equation}
-  \vect{p} = \vect{x} + \left( \Bigl(\tfrac{j + 1/2}{n} - \tfrac12\Bigr) w,\; \tfrac{h}{2} + \lambda \right),
+  \vect{p} = \vect{x} + \left( \Bigl(\tfrac{j + 1/2}{n} - \tfrac12\Bigr) w,\; \tfrac{h}{2} + \stub \right),
   \qquad j = 0, \dots, n - 1 ,
   \label{eq:port}
 \end{equation}
-and input ports are the same with the sign of the second part turned around. A wire joins an
-output port of one node to an input port of another. Several wires may use one port. The flow
+and the position of an input port follows by negating the second component. A wire joins an
+output port of one node to an input port of another, and several wires may share a port. The flow
 direction $\vect{u}$ is down. For a graph that reads from left to right, a node can set it to the
-right instead, and its ports move to its sides. Everything below holds for both.
+right instead, which moves its ports to its sides. Everything below holds for both.
 
 \subsection{The Simulation}
 
@@ -25,27 +25,27 @@ and then
   \qquad \keep = 0.6 .
   \label{eq:step}
 \end{equation}
-Most forces are scaled by a temperature $\alpha$ that falls from 1 to 0.001 in 300 ticks. The layout is then
-at rest. A node that a person drags or pins is held where it is, and the others move around it.
+Most forces are scaled by a temperature $\alpha$ that falls from 1 to 0.001 in 300 ticks, after which the
+layout is at rest. A node that a user drags or pins is held in place while the others move around it.
 
 \subsection{The Forces}
 
-\Cref{tab:forces} lists the forces. The first two come with \texttt{d3-force}. The others were
-added for port graphs. \Cref{sec:forces} derives each one.
+\Cref{tab:forces} lists the forces. The first two come with \texttt{d3-force}, and we add the
+others for graphs with ports. \Cref{sec:forces} derives each one.
 
 \begin{table}[t]
   \centering
-  \caption{The forces, in the order in which they run, and what each does for the wires.}
+  \caption{The forces, in the order in which they run, and their effects.}
   \label{tab:forces}
   \begin{tabular}{lll}
     \toprule
-    Force & What it does to nodes & What the wires get \\
+    Force & Effect on the nodes & Benefit to the wires \\
     \midrule
     Charge & pushes all nodes apart & space over the whole graph \\
     Collision & keeps a disc around each node free & a channel between any two nodes \\
     Port link, spring & holds linked ports at a distance & short wires \\
-    Port link, turning & turns links along the flow & few bends, no way back up \\
-    Buoyancy & lifts sources, sinks sinks & an order from top to bottom \\
+    Port link, turning & turns links along the flow & few bends, few upward wires \\
+    Buoyancy & raises sources, lowers sinks & an order from top to bottom \\
     Box & keeps nodes off the walls & a channel along the walls \\
     \bottomrule
   \end{tabular}
@@ -59,15 +59,17 @@ direction $\vect{e} = \vect{r}/\ell$. The target node is moved relative to the s
     + \underbrace{k_\theta\,\ell\,\bigl(\vect{u} - (\vect{u}\cdot\vect{e})\,\vect{e}\bigr)}_{\text{turning}} \Bigr),
   \label{eq:portlink}
 \end{equation}
-where $D$ is the length the wire would like to have. The spring acts along the link and the
-turning term across it (\cref{fig:portlink}). The spring acts at the ports and not at the
-centers. This matters for wide nodes, whose outer ports can be far from the center. The factor
+where $D$ is the preferred length of the wire. The spring acts along the link and the
+turning term across it (\cref{fig:portlink}). Both are measured between the ports rather than between the
+centers, which matters for wide nodes, whose outer ports can be far from the center. Nodes do not rotate, so the
+resulting push moves each node as a whole. The factor
 $\ell$ makes long and short links turn at the same rate.
 
 \begin{figure}[t]
   \centering
   \input{figures/portlink}
-  \caption{The port link force on a wire that points sideways. The spring pulls the two ports
+  \caption{The port link force on a wire that points sideways. The force is measured between the two ports
+    (dashed) and moves the nodes as a whole, so its arrows start at the centers. The spring pulls the two ports
     toward their rest length $D$. The turning term is the part of the flow direction
     $\vect{u}$ that lies across the link, so it turns the wire without stretching it, and it
     vanishes once the wire points along the flow.}
@@ -75,11 +77,20 @@ $\ell$ makes long and short links turn at the same rate.
 \end{figure}
 
 \paragraph{Buoyancy.}
-A constant pull lifts every source and pulls every sink down, and leaves the rest alone. A graph
+Dataflow starts at \emph{sources}, the nodes without inputs, and ends at \emph{sinks}, the nodes
+without outputs. They are the roots and leaves of the graph, and a reader expects to find them at the
+top and at the bottom. The port link does not express this. It relates only the two ends of one wire,
+and treats a source or a sink like any other node. Buoyancy adds the missing cue: a constant pull
+raises every source and lowers every sink, and does not act on the nodes in between, which follow
+through their links. The graph thus organizes itself so that its nodes are traversed roughly from top
+to bottom, without being assigned to layers. \Cref{sec:which-forces} measures how much this adds to the
+port link.
+
+The pulls have to be balanced. A graph
 often has more sources than sinks or the reverse, and equal pulls would then make the whole graph
-drift against a wall. The pulls are therefore balanced: with $F$ sources and $S$ sinks, each
-source is lifted by $(F + S)/2F$ and each sink pulled by $(F + S)/2S$. The two sides cancel, and
-the average size of a pull stays 1.
+drift against a wall. With $F$ sources and $S$ sinks, each
+source is therefore pulled up by $(F + S)/2F$ and each sink pulled down by $(F + S)/2S$. The two sides
+cancel, and the average size of a pull remains 1.
 
 \paragraph{Collision.}
 Each node carries a disc of radius
@@ -87,10 +98,10 @@ Each node carries a disc of radius
   R = \tfrac12 \sqrt{w^2 + h^2} + c ,
   \label{eq:disc}
 \end{equation}
-the disc around its rectangle plus some room $c$. Overlapping discs are pushed apart. The room
-$c$ is what sets the width of the channels (\cref{sec:room}).
+the disc around its rectangle plus some clearance $c$. Overlapping discs are pushed apart. The clearance
+$c$ determines the width of the channels (\cref{sec:clearance}).
 
 \paragraph{Box.}
 Walls push nodes away with the inverse cube of the distance. In addition, the force corrects
 positions and velocities so that no node, with its stubs and a margin around it, can leave the box.
-It has to run last, since it corrects what the other forces have left.
+The box has to run last, since it corrects the combined result of the other forces.

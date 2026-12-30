@@ -1,44 +1,44 @@
-\section{Combining the Two}
+\section{Combining Layout and Routing}
 \label{sec:combined}
 
-The forces and the router share no variables. The router reads the positions, and nothing flows back.
-This keeps both simple, but it works only if the forces leave a layout that can be routed well.
+The router reads the positions of the nodes, and passes nothing back to the forces. This keeps both
+simple, but it works only if the forces produce a layout that can be routed well.
 
-\subsection{Room for the Lanes}
-\label{sec:room}
+\subsection{Clearance for the Lanes}
+\label{sec:clearance}
 
-The room $c$ in \cref{eq:disc} becomes the width of a channel. A node with its port stubs fits in
-a disc of radius $\tfrac12\sqrt{w^2 + h^2} + \lambda$. So if the discs of two nodes do not
+The clearance $c$ in \cref{eq:disc} determines the width of a channel. A node with its port stubs fits in
+a disc of radius $\tfrac12\sqrt{w^2 + h^2} + \stub$. Hence, if the discs of two nodes do not
 overlap, the gap between what the router sees as obstacles is at least
 \begin{equation}
-  G \ge 2\,(c - \lambda) .
+  G \ge 2\,(c - \stub) .
   \label{eq:gap}
 \end{equation}
 A channel of width $G$ holds $1 + \lfloor (G - 2)/\lane \rfloor$ lanes at full spacing, with one
-pixel left at each side. With $c = 24$ and $\lambda = 13$, the gap is at least 22 pixels and holds
-three lanes. Collision is a soft force, so \cref{eq:gap} is a target and not a promise. In 100
-graphs, the smallest gap between any node and its nearest neighbor was 34 pixels, and the median
-was 49.
+pixel left at each side. With $c = 24$ and $\stub = 13$, the gap is at least 22 pixels and holds
+three lanes. Collision is a soft force, so \cref{eq:gap} is a target rather than a guarantee. In 100
+graphs, the smallest gap between any node, including its stubs, and its nearest neighbor was 34 pixels,
+and the median was 49.
 
-The same holds at the walls. The box keeps every node a margin of $2\clear$ away from them, which
-leaves a way around the outside of the graph for wires that need it. Unlike collision, this holds
+Wires also need clearance at the walls. The box keeps every unpinned node a margin of $2\clear$ away
+from them, which leaves a way around the outside of the graph. Unlike the collision force, this holds
 exactly and at every tick (\cref{sec:box}).
 
 \subsection{Wires that Point Along the Flow}
 
 A wire whose input port is well below its output port needs at most two bends if nothing is in the way. If the
 input port is above, the wire has to go around one of the nodes and needs at least four. The
-turning term of \cref{eq:portlink} is there to avoid this case. \Cref{sec:which-forces} shows that
-it does most of the work.
+turning term of \cref{eq:portlink} serves to avoid this case. \Cref{sec:which-forces} shows that
+it has the largest effect of the port forces.
 
 \subsection{When to Route}
 
 One tick of the forces takes about 0.05 ms for 22 nodes, and routing all wires about 7 ms. Both would fit
-into a frame at this size. Still, the wires are routed only when a layout comes to rest or a
-person lets go of a node (\cref{alg:loop}). There are two reasons. Time grows faster for routing than for
-the forces (\cref{sec:time}). And a route is a choice between ways around obstacles. As nodes
-move, the best choice changes, and wires jump from one way to another. While nodes move, a plain elbow stands in for each wire
-whose ports have moved.
+into a frame at this size. Nevertheless, the wires are routed only when a layout comes to rest or a
+user releases a node (\cref{alg:loop}), for two reasons. First, time grows faster for routing than for
+the forces (\cref{sec:time}). Second, a route is a choice between ways around obstacles. As nodes
+move, the best choice changes, and wires jump from one way to another. While nodes move, each wire
+whose ports have moved is therefore drawn as a plain elbow.
 
 \begin{algorithm}[t]
   \caption{Layout and routing of a graph that is being edited}
@@ -57,19 +57,19 @@ whose ports have moved.
   \end{algorithmic}
 \end{algorithm}
 
-\subsection{What the Router Remembers}
+\subsection{Stability Across Changes}
 \label{sec:memory}
 
-After a small change, a person expects a small difference~\citep{misue1995layout}. The router
-helps with this in three ways.
+After a small change, a user expects a small difference~\citep{misue1995layout}. The router
+supports this by remembering its last result, in three ways.
 \begin{itemize}
   \item A wire keeps its \emph{bends}. Its old route is moved to where its ports now are, and is
     searched again only if it no longer fits. A route with more than two bends is
     checked against a fresh search about once a second, and replaced if that saves more than
-    $2\clear$, so that detours do not outlive their reason.
-  \item A run keeps its \emph{place}, as its wish in \cref{eq:qp}, and two runs keep their
+    $2\clear$, so that unnecessary detours do not persist.
+  \item A run keeps its \emph{place}, as its preferred position in \cref{eq:qp}, and two runs keep their
     order.
   \item Wires \emph{far from the change} are not touched. Those near it are placed again, and those next to
     them take part as runs that cannot move.
 \end{itemize}
-\Cref{sec:change} measures how well this works.
+\Cref{sec:change} evaluates how well this works.

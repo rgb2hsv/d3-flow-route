@@ -116,6 +116,30 @@ export function measure(g) {
   return m;
 }
 
+// The same as percentages, none above 100: of the wires' length, how much has another wire on top of it or close to it
+// (measure() adds up pairs, and so counts a place once for every pair there), and of the wires, how many go through a node.
+export function shares(g) {
+  let length = 0; const over = {top: 0, near: 0};
+  const union = list => { let sum = 0, end = -Infinity; for (const [a, b] of list.sort((p, q) => p[0] - q[0])) if (b > end) sum += b - Math.max(a, end), end = b; return sum; };
+  for (const list of segments(g.links)) {
+    list.sort((a, b) => a.pos - b.pos);
+    list.forEach((a, i) => {
+      const near = [], top = [];
+      length += a.a1 - a.a0;
+      for (const step of [-1, 1]) for (let j = i + step; j >= 0 && j < list.length; j += step) {
+        const b = list[j], gap = Math.abs(a.pos - b.pos), from = Math.max(a.a0, b.a0), to = Math.min(a.a1, b.a1);
+        if (gap >= SPACING - 0.02) break;
+        if (a.c === b.c || to <= from || sharePort(a.l, b.l)) continue;
+        near.push([from, to]);
+        if (gap < 1) top.push([from, to]);
+      }
+      over.near += union(near), over.top += union(top);
+    });
+  }
+  const through = g.links.filter(l => measure({nodes: g.nodes, links: [l]}).cuts).length;
+  return {top: 100 * over.top / length, near: 100 * over.near / length, through: 100 * through / g.links.length};
+}
+
 export const mean = a => a.reduce((s, x) => s + x, 0) / a.length;
 export const quantile = (a, q) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(q * s.length))]; };
 export const median = a => quantile(a, 0.5);

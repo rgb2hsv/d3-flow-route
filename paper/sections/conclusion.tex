@@ -1,10 +1,10 @@
 \section{Conclusion}
 \label{sec:conclusion}
 
-Forces and routing work well together if each does what it is good at. The forces decide where the nodes
-go, and need to know about wires only in general: that they start at ports, point along the flow,
-and take up room. The router deals with each wire in particular. No feedback from the wires to the nodes was
-needed to get wires that can be told apart in most places, as long as the graph is small.
+Forces and routing work well together when each handles the task that suits it. The forces decide where
+the nodes go, and need only general properties of the wires: that they start at ports, point along the
+flow, and need clearance. The router handles each wire individually. No feedback from the routes to the
+nodes was needed to obtain wires that can be told apart in most places, as long as the graph is small.
 
 The measurements also show limits.
 \begin{itemize}
@@ -17,9 +17,13 @@ The measurements also show limits.
   \item \emph{Size.} Time grows more than quadratically with the number of wires, and faster still beyond
     about 500. There, many wires lie on top of each other and some go through nodes. Rerouting after a change
     saves little.
-  \item \emph{What was measured.} The graphs are random and of one family, and nobody was asked
-    how well they could read the drawings.
+  \item \emph{Evaluation.} The graphs are random and from one family, and we did not conduct a user
+    study of how readable the drawings are.
 \end{itemize}
-The second point is the most interesting one, because it would close the loop between the two halves. The first
-version of the loop can stay simple: the crowding of \cref{eq:crowding}, turned into extra room in the discs of
-the nodes at both sides.
+The second point is the most promising direction for future work, because addressing it would close the
+loop between layout and routing. A first version could be simple: the crowding of \cref{eq:crowding} could
+be turned into extra clearance in the discs of the nodes on both sides of a channel.
+
+Even without such feedback, forces designed for ports turn most wires along the flow, and a router that
+shares channels evenly leaves little of their length crowded. For small dataflow graphs that are edited
+by hand, the combination is fast enough for interactive use.

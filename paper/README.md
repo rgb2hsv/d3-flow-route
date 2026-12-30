@@ -29,7 +29,7 @@ Run `npm install` in the repository's root (for the library's dependencies) and 
 | Command | What it does |
 |---|---|
 | `node check-forces.mjs` | Checks the formulas of the appendix against the library |
-| `node measure.mjs NAME` | Prints one experiment: `layout`, `router`, `sweep`, `unify`, `change`, `motion`, `scale`, `stages`, `limit`, or `large` (about ten minutes) |
+| `node measure.mjs NAME` | Prints one experiment: `layout`, `router`, `sweep`, `unify`, `change`, `motion`, `scale`, `stages`, `limit`, `shares` (about four minutes), or `large` (about ten minutes) |
 | `node figures.mjs` | Draws the figures in `figures/drawn/` |
 
 `results/` holds the output that the paper's tables and figures were made from. Everything but the times is the same on every run.

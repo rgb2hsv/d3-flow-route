@@ -11,24 +11,14 @@ teaser {
   off: 0,
   slant: 0
 }
-search px closer than a lane in the window: 1673
-  note 1 gap 0.0
-  note 2 gap 0.0
-  note 3 gap 0.0
-lanes px closer than a lane in the window: 1
-  note 1 gap 10.0
-  note 2 gap 10.0
-  note 3 gap 10.0
-springs px closer than a lane in the window: 0
-  note 1 gap 10.0
-  note 2 gap 18.1
-  note 3 gap 19.2
-libavoid px closer than a lane in the window: 30
-  note 1 gap 10.0
-  note 3 gap 10.0
-  note 4 gap 8.5
+search gaps between the three wires 0.0 0.0
+lanes gaps between the three wires 10.0 20.0
+springs gaps between the three wires 17.4 15.6
+libavoid gaps between the three wires 7.0 7.0
 search: 25 runs made, 14 with length; path [[120,20],[120,60],[50,60],[50,235],[215,235],[215,245]]
 wide placed gaps 35.0 10.0 10.0 10.0 35.0
 wide spread gaps 20.7 19.5 19.3 19.5 20.9
+wide libavoid gaps 35.0 10.0 10.0 10.0 35.0
 narrow placed gaps 1.0 4.0 10.0 10.0 10.0 10.0 4.0 1.0
 narrow spread gaps 1.0 7.8 8.0 8.1 8.1 8.1 8.0 1.0
+narrow libavoid gaps 10.0 5.0 5.0 5.0 5.0 5.0 5.0 10.0

@@ -5,8 +5,8 @@
 \citet{fruchterman1991graph} pull linked nodes together, push all others apart, and lower a
 temperature until the layout settles. \texttt{d3-force} follows the same plan, with a velocity
 form of the integration that \citet{verlet1967computer} used for molecules, and the tree of
-\citet{barnes1986hierarchical} for the repulsion. Our forces are added to that simulation and run
-beside its own.
+\citet{barnes1986hierarchical} for the repulsion. We add our forces to that simulation, where they run
+alongside its own.
 
 \paragraph{Directed graphs.}
 The usual way to show flow is to assign nodes to layers, order each layer to reduce crossings,
@@ -14,17 +14,18 @@ and then place the nodes~\citep{sugiyama1981methods,gansner1993technique}.
 \citet{schulze2014drawing} extend this to ports for dataflow diagrams. A layered layout gives
 strict levels, which forces do not, but it is computed as a whole and a small edit may reorder
 it. Between the two lie layouts that minimize an energy under constraints: Dig-CoLa keeps
-levels~\citep{dwyer2005digcola}, and IPSep-CoLa any set of separations~\citep{dwyer2006ipsep}.
-We use soft forces for the direction, and a hard limit only for the walls.
+levels~\citep{dwyer2005digcola}, and IPSep-CoLa supports any set of separation
+constraints~\citep{dwyer2006ipsep}. We use soft forces for the direction, and a hard limit only
+for the walls.
 
 \paragraph{Orthogonal drawings and routing.}
 \citet{tamassia1987embedding} finds the fewest bends for a planar graph whose embedding is given, and
 HOLA~\citep{kieffer2016hola} arranges nodes and connectors together, following how people do it
-by hand. When the nodes are given, only the connectors are left. \citet{wybrow2010orthogonal}
+by hand. When the positions of the nodes are given, only the connectors remain to be drawn. \citet{wybrow2010orthogonal}
 search each connector in a graph of the useful horizontal and vertical lines, order the
 connectors that share a line, and nudge them apart, and \citet{wybrow2006incremental} reroute
 only what a change affects. Their library is \avoid{}, the natural baseline here.
-Our router has the same outline of search, order, and separation. It uses the same solver for
-the separation, the one of \citet{dwyer2006overlap}. It differs in what comes after: it tries
-layouts with split port legs, searches again around crowded spots, and lets springs share out
+Our router has the same outline of search, order, and separation. It also uses the same solver for
+the separation, that of \citet{dwyer2006overlap}. It differs in the steps that follow: it tries
+layouts with split port legs, searches again around crowded spots, and uses springs to share out
 channels that are too narrow.

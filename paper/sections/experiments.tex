@@ -6,14 +6,14 @@ We use the graph generator and the settings of the interactive example that come
 (\cref{sec:constants}): random dataflow graphs with 22 nodes in four layers and 35 to 66 wires,
 in a box of $1100 \times 900$ pixels. Every number is a mean over 100 graphs unless it says
 otherwise. Times are medians on an Intel Core i9-12900KF with Node.js 22, on one thread each, with at most
-two experiments running side by side. The code that makes every number is in the repository, next
-to this paper.
+two experiments running side by side. Code to reproduce all results is in the repository.
+Numbers in \key{bold} are the main findings, whichever router they favor.
 
 \paragraph{Measures.}
-We count bends, crossings, and length, each per wire. For how hard wires are to tell apart, we
-add up over all pairs of wires the length along which the two run \emph{close} together (closer than the lane spacing
+We count bends, crossings, and length, each per wire. To measure how hard wires are to tell apart, we
+sum over all pairs of wires the length along which the two run \emph{close} together (closer than the lane spacing
 of 10 pixels) and the length along which they lie \emph{on top} of each other (closer than 1 pixel), and divide by the number of wires. Pairs
-that share a port count neither here nor as crossings, since they may share a line on purpose.
+that share a port count neither here nor as crossings, since they may share a line by design.
 
 \subsection{Which Forces Matter}
 \label{sec:which-forces}
@@ -31,21 +31,23 @@ All layouts are routed in the same way. Charge, collision, and the box are alway
     \toprule
     Links & Down & Order & Bends & Crossings & Length \\
     \midrule
-    Springs between centers             & 39.7\% & 49.2\% & 3.62 & 3.17 & 396 \\
+    Springs between centers             & \key{39.7\%} & \key{49.2\%} & 3.62 & 3.17 & 396 \\
     Springs between ports               & 57.1\% & 69.0\% & 3.29 & 2.86 & 334 \\
     \quad with buoyancy                 & 60.2\% & 74.8\% & 3.23 & 2.79 & 330 \\
     \quad with turning                  & 87.7\% & 90.6\% & 2.91 & 3.16 & 318 \\
-    \quad with turning and buoyancy     & 89.4\% & 92.6\% & 2.89 & 3.23 & 319 \\
+    \quad with turning and buoyancy     & \key{89.4\%} & \key{92.6\%} & 2.89 & 3.23 & 319 \\
     \bottomrule
   \end{tabular}
 \end{table}
 
-Springs between centers know no direction, and which way a wire points is close to chance. Moving
+Springs between centers have no notion of direction. The order of sources and sinks is at the level of chance, 49\%. Only 40\% of
+the wires point down, which is below one half because outputs are at the bottom of a node and inputs at the top: for a wire to
+point down, its target has to be lower than its source by more than the height of a node with its stubs. Moving
 the springs to the ports already helps: if a target is above its source, the two ports are farther apart than the centers, and if it
 is below, they are nearer, so the spring is shorter the right way around. The turning term makes the largest difference: it brings the
-share of wires that point down from 57\% to 88\%, and saves 0.4 bends per wire. Buoyancy adds
-little once links turn, about 2 points in either share. It is a cheap nudge for the ends of the
-graph and not what makes it flow.
+share of wires that point down from \key{57\%} to \key{88\%}, and saves 0.4 bends per wire. Buoyancy adds
+little once links turn, about 2 points in either share. It is an inexpensive aid for the ends of the
+graph rather than the main cause of its direction.
 
 No force reduces crossings. Wires that all point the same way cross about as often as before, and
 springs between ports without turning have the fewest crossings of all. A layered method, which orders
@@ -62,11 +64,11 @@ nodes to avoid crossings, should do better here.
     \toprule
     Router & On top & Close & Bends & Crossings & Length & Time \\
     \midrule
-    Search only                 & 75.9 & 113.1 & 2.69 & 2.22 & 312 & 0.3 ms \\
+    Search only                 & \key{75.9} & 113.1 & 2.69 & 2.22 & 312 & 0.3 ms \\
     Search and placement        &  1.3 &  14.3 & 2.85 & 3.21 & 316 & 6.6 ms \\
-    Search, placement, springs  &  1.1 &  21.2 & 2.85 & 3.22 & 316 & 7.1 ms \\
+    Search, placement, springs  &  \key{1.1} &  \key{21.2} & 2.85 & \key{3.22} & 316 & 7.1 ms \\
     \addlinespace
-    \avoid{}                    & 13.3 &  82.9 & 2.87 & 2.96 & 309 & 5.6 ms \\
+    \avoid{}                    & \key{13.3} &  \key{82.9} & 2.87 & \key{2.96} & 309 & 5.6 ms \\
     \bottomrule
   \end{tabular}
 \end{table}
@@ -76,33 +78,36 @@ After the search alone, there are 76 pixels per wire where one wire lies on top 
 3.2. In part this is a matter of counting, since two wires on the same line do not count as crossing until they are pulled apart.
 The springs \emph{raise} the length that is closer than a lane from 14 to 21 pixels.
 This is by design. In a narrow channel the placement keeps some gaps full and others near zero,
-and the springs make all of them a little less than full. Not everything can be fixed: 99 of 100
+and the springs make all of them a little less than full. Some crowding remains: 99 of 100
 graphs keep some run closer than a lane, and 44 keep one on top of another.
 
 \subsection{Comparison with libavoid}
 \label{sec:libavoid}
 
 We compare with \avoid{} through its JavaScript port, version 0.5.0~\citep{libavoidjs}. It gets the same obstacles, ports,
-walls, clearance, and lane spacing, and a bend costs the same 20 pixels. Its ``unifying'' preprocessing step
+walls, border spacing, and lane spacing, and a bend costs the same 20 pixels. Its ``unifying'' preprocessing step
 is off, for the reason given below.
 
 \paragraph{Quality.}
 The two routers find routes of about the same shape (\cref{tab:router}, bottom). \avoid{}'s are 2\%
-shorter and cross 8\% less often. The difference is in how well wires are separated: \avoid{} leaves
-83 pixels per wire closer than a lane, 13 of them on top. Our router leaves 21 and 1.
+shorter, and ours cross \key{9\%} more often. The main difference is in how well wires are separated: \avoid{} leaves
+\key{83} pixels per wire closer than a lane, \key{13} of them on top. Our router leaves \key{21}~and~\key{1}.
 
-One reason can be read in its source~\citep{adaptagrams}. When the wires in a region do not
-fit at full spacing, \avoid{} lowers the spacing there in ten equal steps. If the last step does
-not fit either, the region is left as it was. The springs of our router have no such limit. They
-settle in any channel, if need be with small gaps. It also has two tools that \avoid{} does not
-use here, split legs and the second search. Legs alone do not explain the difference: only 24\%
+One reason is apparent from its source code~\citep{adaptagrams}. When the wires in a region do not
+fit at full spacing, \avoid{} lowers the spacing there in ten equal steps. In the narrow channel of \cref{fig:channel-narrow-libavoid}, a spacing of 5 pixels fits.
+If the last step does
+not fit either, the region is left as it was. The springs of our router have no such limit, and
+settle in any channel, with smaller gaps if necessary. Our router also has two steps that \avoid{} does not
+use here, split legs and the second search. Split legs alone do not explain the difference: only 24\%
 of the length that \avoid{} leaves on top involves a leg.
 
 \paragraph{Settings.}
-The result does not hinge on our settings (\cref{tab:sweep}). The cost of a bend hardly matters. A smaller
+The result does not depend on these settings (\cref{tab:sweep}). The cost of a bend has little effect. A smaller
 spacing leaves less on top but more within 10 pixels. A cost for crossings halves them at best, at 20 to 50 times the time.
+Letting the wires of one port share trunks lowers crossings to 2.53 per wire, but raises the length on top to 60 pixels, even though
+pairs that share a port are not counted.
 Letting \avoid{} move the legs brings the length on top down to 8 pixels, but then wires no longer
-end at their ports, 43 of them per graph. No setting comes near the separation of our router.
+end at their ports, 43 of them per graph. No setting approaches the separation of our router.
 
 \begin{table}[t]
   \centering
@@ -120,7 +125,7 @@ end at their ports, 43 of them per graph. No setting comes near the separation o
     Crossing costs 20 pixels       & 17.4 &  75.9 & 2.98 & 2.27 & 311 & 109 ms \\
     Crossing costs 100 pixels      & 12.8 &  78.9 & 3.37 & 1.51 & 344 & 283 ms \\
     Wires of one port share trunks & 60.0 &  96.2 & 2.87 & 2.53 & 311 & 8.0 ms \\
-    Port legs may move             &  8.4 &  70.9 & 2.86 & 2.97 & 302 & 6.1 ms \\
+    Port legs may move             &  \key{8.4} &  \key{70.9} & 2.86 & 2.97 & 302 & 6.1 ms \\
     \bottomrule
   \end{tabular}
 \end{table}
@@ -153,22 +158,22 @@ stay as they are.
     \cmidrule{2-5} \cmidrule{7-9}
     Router & Moved & By a lane & Bends & Time & & Turns & Jumps & Time \\
     \midrule
-    Ours, from scratch     & 43.9\% & 25.0\% & 5.4\% &  7.5 ms & & 51.0 & 147.4 &  7.2 ms \\
-    Ours, with memory      & 52.1\% & 20.7\% & 6.6\% &  6.4 ms & & 40.7 &  55.0 &  7.3 ms \\
+    Ours, from scratch     & 43.9\% & 25.0\% & 5.4\% &  7.5 ms & & 51.0 & \key{147.4} &  7.2 ms \\
+    Ours, with memory      & 52.1\% & \key{20.7\%} & 6.6\% &  6.4 ms & & \key{40.7} &  \key{55.0} &  7.3 ms \\
     \addlinespace
     \avoid{}, from scratch & 26.0\% & 10.7\% & 2.1\% &  5.6 ms & & 10.0 &  96.4 &  5.6 ms \\
-    \avoid{}, incremental  & 26.1\% & 10.7\% & 2.1\% &  5.4 ms & & 10.0 &  85.4 &  5.6 ms \\
+    \avoid{}, incremental  & 26.1\% & \key{10.7\%} & 2.1\% &  5.4 ms & & \key{10.0} &  \key{85.4} &  5.6 ms \\
     \bottomrule
   \end{tabular}
 \end{table}
 
-Memory helps less than one would hope. Fewer wires move by a lane or more (21\% against 25\%), but
+Memory has a limited effect. Fewer wires move by a lane or more (21\% against 25\%), but
 more move a little, and slightly more change their number of bends. \avoid{} disturbs
 about half as many wires. The likely cause is what makes our layouts less crowded: whether a leg is split and whether a wire is searched again
-depend on how crowded the whole neighborhood is, so a small move can tip a choice for wires that did not move.
+depend on how crowded the whole neighborhood is, so a small move can change the outcome for wires that did not move.
 
 \paragraph{While nodes move.}
-Memory shows its worth when the layout is routed on every tick (\cref{tab:change}, right). It
+Memory is more effective when the layout is routed on every tick (\cref{tab:change}, right). It
 cuts jumps to about a third, below those of \avoid{}. Even so, about 4\% of wires change their number of bends on any tick, four times as many
 as with \avoid{}. At 60 ticks a second, that is more than twice a second for each wire. This is why \cref{alg:loop} does not route while nodes move.
 
@@ -185,63 +190,65 @@ as with \avoid{}. At 60 ticks a second, that is more than twice a second for eac
 \end{figure}
 
 \Cref{fig:time} shows how time grows with the size of the graph. The 300 ticks of the forces grow
-almost in proportion to it. Routing grows much faster. Our router and \avoid{} take the same time at about 113
-wires. At 51 wires \avoid{} is 1.3 times as fast. Above 113 ours is faster, and its lead grows: 1.4 times at 242
-wires, three times at 466 (0.95 seconds against 2.8), and four times at 713 and at 983 (13 seconds against 53). It was
+almost in proportion to it. Routing grows much faster. Our router and \avoid{} take the same time at about \key{113}
+wires. At 51 wires \avoid{} is \key{1.3 times} as fast. Above 113 ours is faster, and its lead grows: 1.4 times at 242
+wires, three times at 466 (0.95 seconds against 2.8), and \key{four times} at 713 and at 983 (13 seconds against 53). It was
 faster on all 18 graphs of these last three sizes.
 
-The slope does not stay the same. From 113 to 466 wires, our time grows with about the power 2.2 of the number of wires and that of \avoid{} with
+The slope is not constant. From 113 to 466 wires, our time grows with about the power 2.2 of the number of wires and that of \avoid{} with
 the power 3. From 466 to 983 wires it is about the power 3.5 for ours and 4 for \avoid{}. Neither router is fit for
 interactive use at that size.
 
-Most of our time goes to the lanes and not to the search, and more so in large graphs. At 24 nodes, separating the runs takes 69\% and the search 9\%.
-At 176 nodes it is 82\% and 10\%, and at 360 nodes 93\% and 5\%.
-The first search takes 0.3 seconds of the 13. The second one is cheap only with some care, because there are many crowded pairs of
+Most of our time is spent on the lanes rather than on the search, and more so in large graphs. At 51 wires (24 nodes), separating the runs takes 69\% and the search 9\%.
+At 466 wires (176 nodes) it is 82\% and 10\%, and at 983 wires (360 nodes) 93\% and 5\%.
+The first search takes 0.3 seconds of the 13. The second one needs an efficient implementation, because there are many crowded pairs of
 runs in a large graph. The pairs that a run lies along are looked up by the line it is on, and its cost is added to that of the
-run it turned from. An earlier version of the router checked each run, and all the runs before it on its path,
-against every pair. It found the same routes, but at 360 nodes the search took 67\% of the time, and routing 50 seconds. In all but the smallest
+run it turned from. Checking each run, and all the runs before it on its path,
+against every pair finds the same routes, but at 983 wires the search then takes 67\% of the time, and routing 50 seconds. In all but the smallest
 graphs the lanes are laid out 12 times for one result: over two axes, up to three ways to
 split legs, before and after the second search.
 
-Rerouting after moving one node by 30 pixels should be far cheaper than routing everything. It is not. It saved only
-about a tenth of the time, both at 96 nodes and at 176. The reason is that ``near'' is judged by
+Rerouting after moving one node by 30 pixels should be far cheaper than routing everything, but in practice it saves only
+about a tenth of the time, both at 242 wires (96 nodes) and at 466 (176 nodes). The reason is that ``near'' is judged by
 the bounding boxes of whole wires. These are large where wires are long, and they overlap most of the graph: 79 to 94\% of wires
-were placed again. Judging nearness run by run would be an obvious improvement.
+were placed again. Judging nearness run by run would be a natural improvement.
 
 \subsection{Large Graphs}
 \label{sec:large}
 
 \begin{table}[t]
   \centering
-  \caption{What is left in larger graphs. Values are per wire, as in \cref{tab:router}, except for the runs that go
-    through a node, which are per graph. The first size is that of \cref{tab:router}, and the others are means over 6 graphs.}
+  \caption{What is left in larger graphs. \emph{On top} and \emph{close} are the shares of the wires' length along which at
+    least one other wire lies on top or close. Unlike in \cref{tab:router}, a place counts once, however many wires share it.
+    \emph{Through a node} is the share of wires that cross a node's rectangle. Crossings and length (in pixels) are per wire. The
+    first size is that of \cref{tab:router}, and the others are means over 6 graphs.}
   \label{tab:large}
   \begin{tabular}{@{}rlrrrrr@{}}
     \toprule
-    Wires & Router & On top & Close & Crossings & Length & Through a node \\
+    Wires & Router & On top & Close & Through a node & Crossings & Length \\
     \midrule
-    48  & Ours     &     1 &    21 &  3.2 &   316 &  0 \\
-        & \avoid{} &    13 &    83 &  3.0 &   309 &  0 \\
+    48  & Ours     &  0.5\% &  9.9\% & 0\%   &  3.2 &   316 \\
+        & \avoid{} &  5.0\% & 29.8\% & 0\%   &  3.0 &   309 \\
     \addlinespace
-    466 & Ours     &   170 &   638 & 21.3 &   747 &  0.5 \\
-        & \avoid{} &   708 & 1,166 & 14.3 &   710 &  0 \\
+    466 & Ours     & 22.5\% & 60.3\% & 0.1\% & 21.3 &   747 \\
+        & \avoid{} & 54.4\% & 72.3\% & 0\%   & 14.3 &   710 \\
     \addlinespace
-    713 & Ours     &   442 & 1,174 & 33.1 &   903 & 12.0 \\
-        & \avoid{} & 1,407 & 2,148 & 22.2 &   863 &  0 \\
+    713 & Ours     & 35.0\% & 69.7\% & 1.1\% & 33.1 &   903 \\
+        & \avoid{} & 64.2\% & 79.3\% & 0\%   & 22.2 &   863 \\
     \addlinespace
-    983 & Ours     &   775 & 1,889 & 44.8 & 1,043 & 30.3 \\
-        & \avoid{} & 2,031 & 3,291 & 30.6 &   999 &  0 \\
+    983 & Ours     & \key{43.2\%} & 75.5\% & \key{1.8\%} & \key{44.8} & 1,043 \\
+        & \avoid{} & \key{70.5\%} & 83.3\% & \key{0\%}   & \key{30.6} &   999 \\
     \bottomrule
   \end{tabular}
 \end{table}
 
 Time is not the only limit. \Cref{tab:large} shows that neither router keeps the wires of a large graph
-apart. Each node has the same room at all sizes, but a wire may start in any earlier layer, so at 983 wires the average wire is over three times
-as long as at 48. The room of one node then has to hold four times the length of wire, and the channels
-overflow. Our router still leaves less than half as much on top as \avoid{}, but it crosses wires
-almost half again as often, and not 9\% more often as in small graphs.
+apart. The box has the same area per node at all sizes, but a wire may start in any earlier layer, so at 983 wires the average wire is over three times
+as long as at 48. The area for one node then has to hold four times the length of wire, and the channels
+overflow. At 983 wires, 43.2\% of the length of our wires has another wire on top of it, against 70.5\% with \avoid{}. The lead of our router
+shrinks as graphs grow, and it crosses wires almost half again as often, compared with 9\% more often in small graphs.
 
-Ours also leads some wires through nodes, which \avoid{} never does. The cause is the limit of 192 runs for one search
+Our router also leads some wires through nodes, which \avoid{} never does. The cause is the limit of 192 runs for one search
 (\cref{sec:search}). On these large graphs, some searches reach it before they find the target. With a limit of
-20,000 the first search led no wire through a node, instead of 109 of 5,896 at 360 nodes, and it took only 5\% longer.
+20,000 the first search led no wire through a node, instead of 109 of 5,896 in the graphs with 360 nodes, and it took only 5\% longer.
 The limit should grow with the graph.

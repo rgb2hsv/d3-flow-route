@@ -1,8 +1,8 @@
 \section{Constants}
 \label{sec:constants}
 
-\Cref{tab:constants} lists the values used in all experiments. They are those of the interactive example. Where the default of the library is different, it is
-given, too. Lengths are in pixels.
+\Cref{tab:constants} lists the values used in all experiments, which are those of the interactive example. Where the default of the library differs, it is
+also given. Lengths are in pixels.
 
 \begin{table}[!htb]
   \centering
@@ -13,19 +13,19 @@ given, too. Lengths are in pixels.
     Symbol & Meaning & Value & Default \\
     \midrule
     $1 - \keep$ & velocity lost per tick & 0.4 & \\
-    $\delta$ & cooling per tick & 0.0228 & \\
+    $\cooling$ & cooling per tick & 0.0228 & \\
     $\alpha^*$ & temperature during a drag & 0.3 & 0 \\
     $Q$ & charge & $-1200$ & $-30$ \\
     $d_{\min}$, $\theta$ & near limit and cell size of the charge & 1, 0.9 & \\
-    $c$ & room around a node & 24 & none \\
+    $c$ & clearance around a node & 24 & none \\
     $D$ & length of a wire & 80 & 30 \\
     $k_\theta$ & turning strength & 0.15 & 0.1 \\
     $k_b$ & buoyancy & 4 & 1 \\
     $k_w$, $q_{\min}$ & push of the walls and its near limit & 1000, 10 & \\
     $\mu$ & margin at the walls & 20 & 0 \\
-    $h$, $\lambda$ & height of a node and length of a stub & 34, 13 & none \\
+    $h$, $\stub$ & height of a node and length of a stub & 34, 13 & none \\
     \midrule
-    $\clear$ & clearance to nodes & 10 & \\
+    $\clear$ & border spacing to nodes & 10 & \\
     $\lane$ & lane spacing & 10 & $\clear$ \\
     -- & runs extended in one search & 192 & \\
     $W$ & weight of the limits & $10^6$ & \\
